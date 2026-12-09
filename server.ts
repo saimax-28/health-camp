@@ -231,11 +231,22 @@ app.get('/api/patients/:tokenIdentifier', (req, res) => {
   });
 });
 
-app.post('/api/tokens', requireRole(['host']), (req, res) => {
+app.post('/api/tokens', (req: AuthedRequest, res) => {
+  const rawToken = extractBearerToken(req);
+  const hostSession = rawToken ? campDb.getSessionByRawToken(rawToken) : null;
+  const isHost = Boolean(hostSession && hostSession.role === 'host');
+
   const body = req.body ?? {};
-  const rawStations: unknown[] = Array.isArray(body.requiredStations) ? body.requiredStations : [];
-  const requiredStations: Department[] = rawStations.filter((d): d is Department =>
-    typeof d === 'string' && VALID_DEPARTMENTS.has(d as Department)
+  let rawStations: unknown[] = Array.isArray(body.requiredStations) ? body.requiredStations : [];
+  if (rawStations.length === 0 && typeof body.department === 'string') {
+    rawStations = [body.department];
+  }
+  const requiredStations: Department[] = Array.from(
+    new Set(
+      rawStations.filter((d): d is Department =>
+        typeof d === 'string' && VALID_DEPARTMENTS.has(d as Department)
+      )
+    )
   );
   if (requiredStations.length === 0) {
     res.status(400).json({ error: 'Select at least one medical station.' });
@@ -249,26 +260,30 @@ app.post('/api/tokens', requireRole(['host']), (req, res) => {
       res.status(400).json({ error: 'Buddy-Link supports up to 4 linked family members.' });
       return;
     }
+    if (!isHost && body.members.length > 1) {
+      res.status(403).json({ error: 'Host sign-in required for multi-member Buddy-Link registration.' });
+      return;
+    }
     for (const m of body.members) {
-      const name = typeof m?.patientName === 'string' ? m.patientName.trim() : '';
+      const name = typeof m?.patientName === 'string' ? m.patientName.trim().slice(0, 80) : '';
       if (!name) {
         res.status(400).json({ error: 'Every patient in the registration must have a name.' });
         return;
       }
       const lang: SpeechLang = VALID_LANGS.has(m?.preferredLang) ? m.preferredLang : 'kn-IN';
-      const age = Number.isFinite(Number(m?.age)) && Number(m?.age) > 0 ? Math.round(Number(m.age)) : null;
-      const phone = typeof m?.phone === 'string' && m.phone.trim() ? m.phone.trim() : null;
+      const age = Number.isFinite(Number(m?.age)) && Number(m?.age) > 0 && Number(m?.age) <= 120 ? Math.round(Number(m.age)) : null;
+      const phone = typeof m?.phone === 'string' && m.phone.trim() ? m.phone.trim().slice(0, 20) : null;
       inputMembers.push({ patientName: name, age, phone, preferredLang: lang });
     }
   } else {
-    const name = typeof body.patientName === 'string' ? body.patientName.trim() : '';
+    const name = typeof body.patientName === 'string' ? body.patientName.trim().slice(0, 80) : '';
     if (!name) {
       res.status(400).json({ error: 'Patient name is required.' });
       return;
     }
     const lang: SpeechLang = VALID_LANGS.has(body.preferredLang) ? body.preferredLang : 'kn-IN';
-    const age = Number.isFinite(Number(body.age)) && Number(body.age) > 0 ? Math.round(Number(body.age)) : null;
-    const phone = typeof body.phone === 'string' && body.phone.trim() ? body.phone.trim() : null;
+    const age = Number.isFinite(Number(body.age)) && Number(body.age) > 0 && Number(body.age) <= 120 ? Math.round(Number(body.age)) : null;
+    const phone = typeof body.phone === 'string' && body.phone.trim() ? body.phone.trim().slice(0, 20) : null;
     inputMembers.push({ patientName: name, age, phone, preferredLang: lang });
   }
 
@@ -328,7 +343,7 @@ app.post('/api/tokens', requireRole(['host']), (req, res) => {
       tokenNumber,
       phone: member.phone || 'Offline Slip',
       rings: 1,
-      channel: 'USB-GSM',
+      channel: isHost ? 'USB-GSM' : 'Self Check-In',
       lang: member.preferredLang,
       message: `1-ring registration alert: ${tokenNumber} (${member.patientName}) assigned to ${bestChoice.station.name}${buddyGroupId ? ` [${buddyGroupId}]` : ''}`,
     });
@@ -336,12 +351,14 @@ app.post('/api/tokens', requireRole(['host']), (req, res) => {
 
   const allTokens = campDb.getTokens();
   const patientViews = createdTokens.map((t) => buildPatientView(t, allTokens, stations, nodes, edges));
+  const metrics = stations.map((s) => computeBoothMetrics(s, allTokens));
 
   res.status(201).json({
     createdTokens,
     buddyGroupId,
     assignedStation: bestChoice.station,
     patientViews,
+    map: { nodes, edges, stations, metrics },
   });
 });
 

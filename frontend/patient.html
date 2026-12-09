@@ -22,28 +22,68 @@
       </div>
     </header>
 
-    <!-- Token Lookup Screen -->
-    <main id="patient-lookup-view" class="login-shell">
-      <section class="card">
-        <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Check Your Camp Token</h1>
-        <p style="margin: 0 0 16px; font-size: 14px; color: var(--ink-muted);">
-          Enter your Token Number (for example <span class="mono">C-101</span>, <span class="mono">C-102</span>, or <span class="mono">C-105</span>) to view live queue rank, wait time, directions, and automatic voice alerts.
-        </p>
-        <div id="lookup-error" class="banner banner-red hidden" role="alert"></div>
-        <form id="lookup-form">
-          <div class="field">
-            <label for="lookup-token-input">Token Number or Token ID</label>
-            <input id="lookup-token-input" type="text" class="input" placeholder="e.g. C-102" required />
-          </div>
-          <button type="submit" class="btn btn-primary" style="width: 100%;">View Live Queue &amp; Directions</button>
-        </form>
-        <hr class="divider" />
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <a href="/patient.html?token=C-102" class="btn btn-outline btn-sm">Demo C-102 (Waiting)</a>
-          <a href="/patient.html?token=C-105" class="btn btn-outline btn-sm">Demo C-105 (Called)</a>
-          <a href="/patient.html?token=C-101" class="btn btn-outline btn-sm">Demo C-101 (In Service)</a>
-        </div>
-      </section>
+    <!-- Self Check-In & Token Lookup Screen -->
+    <main id="patient-lookup-view" class="container-narrow">
+      <div class="grid-2" style="align-items: start;">
+        <!-- Generate New Token Card -->
+        <section class="card">
+          <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Generate New Token</h1>
+          <p style="margin: 0 0 16px; font-size: 14px; color: var(--ink-muted);">
+            Register directly for today's health camp to receive a live queue token, fastest booth routing, map directions, and voice alerts.
+          </p>
+          <div id="gen-error" class="banner banner-red hidden" role="alert"></div>
+          <form id="generate-token-form">
+            <div class="field">
+              <label for="gen-patient-name">Patient Name</label>
+              <input id="gen-patient-name" type="text" class="input" placeholder="e.g. Asha Devi" maxlength="80" required />
+            </div>
+
+            <div class="field">
+              <label>Assigned Department / Required Stations</label>
+              <div class="checkbox-grid" id="gen-stations-group">
+                <label class="checkbox-tile"><input type="checkbox" name="genStations" value="vitals" checked /> Vitals</label>
+                <label class="checkbox-tile"><input type="checkbox" name="genStations" value="lab" /> Blood Lab</label>
+                <label class="checkbox-tile"><input type="checkbox" name="genStations" value="eye" /> Eye &amp; Vision</label>
+                <label class="checkbox-tile"><input type="checkbox" name="genStations" value="general" checked /> General Med</label>
+                <label class="checkbox-tile"><input type="checkbox" name="genStations" value="pharmacy" checked /> Pharmacy</label>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="gen-lang">Preferred Voice Language</label>
+              <select id="gen-lang" class="select">
+                <option value="kn-IN">Kannada (kn-IN)</option>
+                <option value="hi-IN">Hindi (hi-IN)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="gen-phone">Phone / Caretaker Number (Optional)</label>
+              <input id="gen-phone" type="tel" class="input" placeholder="e.g. 9845012345" maxlength="20" />
+            </div>
+
+            <button id="gen-submit-btn" type="submit" class="btn btn-primary" style="width: 100%;">
+              Generate Token &amp; Track Live
+            </button>
+          </form>
+        </section>
+
+        <!-- Returning Token Lookup Card -->
+        <section class="card">
+          <h2 style="margin: 0 0 6px; font-size: 20px; font-weight: 700;">Check Existing Token</h2>
+          <p style="margin: 0 0 16px; font-size: 14px; color: var(--ink-muted);">
+            Already issued a token slip at the registration desk? Enter your Token Number or Token ID to view your live queue position, wait time, and booth directions.
+          </p>
+          <div id="lookup-error" class="banner banner-red hidden" role="alert"></div>
+          <form id="lookup-form">
+            <div class="field">
+              <label for="lookup-token-input">Token Number or Token ID</label>
+              <input id="lookup-token-input" type="text" class="input" placeholder="e.g. C-101" required />
+            </div>
+            <button type="submit" class="btn btn-dark" style="width: 100%;">View Live Queue &amp; Directions</button>
+          </form>
+        </section>
+      </div>
     </main>
 
     <!-- Live 7-Field Patient Dashboard -->
@@ -173,6 +213,12 @@
         var UI = window.CampUI;
         var lookupView = UI.qs('#patient-lookup-view');
         var dashView = UI.qs('#patient-dashboard-view');
+        var genForm = UI.qs('#generate-token-form');
+        var genNameInput = UI.qs('#gen-patient-name');
+        var genLangSelect = UI.qs('#gen-lang');
+        var genPhoneInput = UI.qs('#gen-phone');
+        var genSubmitBtn = UI.qs('#gen-submit-btn');
+        var genError = UI.qs('#gen-error');
         var lookupForm = UI.qs('#lookup-form');
         var lookupInput = UI.qs('#lookup-token-input');
         var lookupError = UI.qs('#lookup-error');
@@ -561,6 +607,81 @@
             pollTimer = null;
           }
         }
+
+        genForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          genError.classList.add('hidden');
+
+          var patientName = (genNameInput.value || '').trim();
+          if (!patientName) {
+            UI.setText(genError, 'Please enter the patient name.');
+            genError.classList.remove('hidden');
+            return;
+          }
+
+          var checkedBoxes = UI.qsa('input[name="genStations"]:checked', genForm);
+          var requiredStations = checkedBoxes.map(function (cb) {
+            return cb.value;
+          });
+          if (requiredStations.length === 0) {
+            UI.setText(genError, 'Select at least one department / station.');
+            genError.classList.remove('hidden');
+            return;
+          }
+
+          var preferredLang = genLangSelect.value === 'hi-IN' ? 'hi-IN' : 'kn-IN';
+          var phone = (genPhoneInput.value || '').trim() || null;
+
+          genSubmitBtn.disabled = true;
+          UI.setText(genSubmitBtn, 'Generating Token...');
+
+          UI.apiFetch('/api/tokens', {
+            method: 'POST',
+            body: JSON.stringify({
+              patientName: patientName,
+              requiredStations: requiredStations,
+              preferredLang: preferredLang,
+              phone: phone,
+            }),
+          })
+            .then(function (result) {
+              var issuedView = result.patientViews && result.patientViews[0];
+              var issuedTok = result.createdTokens && result.createdTokens[0];
+              var tokenIdentifier =
+                (issuedView && issuedView.tokenId) ||
+                (issuedTok && issuedTok.id) ||
+                (issuedTok && issuedTok.tokenNumber);
+
+              if (!tokenIdentifier) {
+                throw new Error('Token was created, but no token identifier was returned.');
+              }
+
+              activeLang = (issuedView && issuedView.preferredLang) || preferredLang;
+              lastSeenAlertSeq = null;
+              lastSeenStatus = null;
+
+              if (issuedView && result.map) {
+                var initialPayload = { patient: issuedView, map: result.map };
+                saveOfflineCache(tokenIdentifier, initialPayload);
+                lookupView.classList.add('hidden');
+                dashView.classList.remove('hidden');
+                switchTokenBtn.classList.remove('hidden');
+                renderPatientPayload(initialPayload, false);
+              }
+
+              window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(tokenIdentifier));
+              genForm.reset();
+              startPolling(tokenIdentifier);
+            })
+            .catch(function (err) {
+              UI.setText(genError, err.message);
+              genError.classList.remove('hidden');
+            })
+            .finally(function () {
+              genSubmitBtn.disabled = false;
+              UI.setText(genSubmitBtn, 'Generate Token & Track Live');
+            });
+        });
 
         lookupForm.addEventListener('submit', function (e) {
           e.preventDefault();

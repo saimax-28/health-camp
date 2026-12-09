@@ -937,16 +937,30 @@ def get_patient(token_identifier: str) -> dict:
         conn.close()
 
 
+def get_optional_host_session(authorization: Optional[str] = Header(default=None)) -> Optional[dict]:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    try:
+        sess = get_current_session(authorization)
+        return sess if sess.get("role") == "host" else None
+    except HTTPException:
+        return None
+
+
 @app.post("/api/tokens", status_code=201)
-def create_tokens(body: CreateTokensBody, _session: dict = Depends(require_host)) -> dict:
+def create_tokens(body: CreateTokensBody, host_session: Optional[dict] = Depends(get_optional_host_session)) -> dict:
+    is_host = host_session is not None
     members = body.members or ([MemberInput(patientName=body.patientName.strip(), age=body.age, phone=body.phone, preferredLang=body.preferredLang)] if body.patientName and body.patientName.strip() else [])
     if not members or len(members) > 4:
         raise HTTPException(status_code=400, detail="Provide 1 to 4 patient members.")
+    if not is_host and len(members) > 1:
+        raise HTTPException(status_code=403, detail="Host sign-in required for multi-member Buddy-Link registration.")
 
+    dedup_stations = list(dict.fromkeys(body.requiredStations))
     conn = get_conn()
     try:
         nodes, edges, stations, tokens = load_all(conn)
-        first_dept = body.requiredStations[0]
+        first_dept = dedup_stations[0]
         choice = choose_best_station(first_dept, "entry", stations, nodes, edges, tokens)
         if not choice:
             raise HTTPException(status_code=400, detail=f"No open booths for {first_dept}.")
@@ -960,11 +974,14 @@ def create_tokens(body: CreateTokensBody, _session: dict = Depends(require_host)
 
         buddy_id = f"FAM-{secrets.token_hex(2).upper()}" if len(members) > 1 else None
         created = []
+        channel = "USB-GSM" if is_host else "Self Check-In"
         for idx, m in enumerate(members):
             max_num += 1
             tid = f"tok_{uuid.uuid4().hex[:8]}"
             tnum = f"C-{max_num}"
             ts = utc_now_iso(idx)
+            clean_name = m.patientName.strip()[:80]
+            clean_phone = m.phone.strip()[:20] if m.phone and m.phone.strip() else None
             conn.execute(
                 """
                 INSERT INTO tokens (
@@ -974,13 +991,13 @@ def create_tokens(body: CreateTokensBody, _session: dict = Depends(require_host)
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 'entry', 0, 0, ?, ?)
                 """,
                 (
-                    tid, tnum, m.patientName.strip(), m.age, m.phone, m.preferredLang, buddy_id,
-                    json.dumps(body.requiredStations), "[]", first_dept, choice["station"]["id"], ts, ts,
+                    tid, tnum, clean_name, m.age, clean_phone, m.preferredLang, buddy_id,
+                    json.dumps(dedup_stations), "[]", first_dept, choice["station"]["id"], ts, ts,
                 ),
             )
             conn.execute(
-                "INSERT INTO gsm_logs (id, token_id, token_number, phone, rings, channel, lang, message, created_at) VALUES (?, ?, ?, ?, 1, 'USB-GSM', ?, ?, ?)",
-                (f"log_{uuid.uuid4().hex[:8]}", tid, tnum, m.phone or "Offline Slip", m.preferredLang, f"1-ring registration alert: {tnum} assigned to {choice['station']['name']}", ts),
+                "INSERT INTO gsm_logs (id, token_id, token_number, phone, rings, channel, lang, message, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
+                (f"log_{uuid.uuid4().hex[:8]}", tid, tnum, clean_phone or "Offline Slip", channel, m.preferredLang, f"1-ring registration alert: {tnum} ({clean_name}) assigned to {choice['station']['name']}", ts),
             )
             created.append(row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tid,)).fetchone()))
         conn.commit()
@@ -990,6 +1007,7 @@ def create_tokens(body: CreateTokensBody, _session: dict = Depends(require_host)
             "buddyGroupId": buddy_id,
             "assignedStation": choice["station"],
             "patientViews": [build_patient_view(t, all_tokens, stations, nodes, edges) for t in created],
+            "map": {"nodes": nodes, "edges": edges, "stations": stations, "metrics": [compute_booth_metrics(s, all_tokens) for s in stations]},
         }
     finally:
         conn.close()
