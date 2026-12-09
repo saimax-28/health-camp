@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { CampDatabase, type AuthSession } from './src/db/campDb';
+import { CampDatabase, type ApprovalStatus, type AuthSession } from './src/db/campDb';
 import {
   buildPatientView,
   buildSpeechMessages,
   calculateEdgeMeters,
+  calculateEmaServiceSec,
   chooseBestStation,
   computeBoothMetrics,
   DEPARTMENT_LABELS,
@@ -17,7 +18,9 @@ import {
 } from './src/lib/campEngine';
 
 const VALID_DEPARTMENTS = new Set<Department>(['vitals', 'lab', 'eye', 'general', 'pharmacy']);
-const VALID_LANGS = new Set<SpeechLang>(['hi-IN', 'kn-IN']);
+const VALID_LANGS = new Set<SpeechLang>(['hi-IN', 'kn-IN', 'en-IN']);
+const VALID_APPROVAL_STATUSES = new Set<ApprovalStatus>(['pending', 'approved', 'rejected']);
+const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,32}$/;
 
 interface AuthedRequest extends Request {
   authSession?: AuthSession;
@@ -96,12 +99,26 @@ app.post('/api/auth/login', (req, res) => {
     res.status(400).json({ error: 'Username and password are required.' });
     return;
   }
-  const result = campDb.authenticateUser(username, password);
-  if (!result) {
+  const result = campDb.authenticateUserDetailed(username, password);
+  if (!result.ok) {
+    if (result.reason === 'pending') {
+      res.status(403).json({
+        error: 'Account pending host approval. Please ask the Camp Organizer to approve your Doctor ID.',
+        approvalStatus: 'pending',
+      });
+      return;
+    }
+    if (result.reason === 'rejected') {
+      res.status(403).json({
+        error: 'Account access has been rejected or revoked by the Camp Organizer.',
+        approvalStatus: 'rejected',
+      });
+      return;
+    }
     res.status(401).json({ error: 'Invalid username or password.' });
     return;
   }
-  res.json(result);
+  res.json({ token: result.token, user: result.user });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -121,8 +138,98 @@ app.get('/api/auth/me', requireRole(['host', 'doctor']), (req: AuthedRequest, re
       role: s.role,
       displayName: s.displayName,
       stationId: s.stationId,
+      department: s.department,
     },
   });
+});
+
+app.post('/api/doctors/register', (req, res) => {
+  const body = req.body ?? {};
+  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+  const department = typeof body.department === 'string' ? body.department.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  const stationId = typeof body.stationId === 'string' && body.stationId.trim() ? body.stationId.trim() : null;
+
+  if (!USERNAME_REGEX.test(username)) {
+    res.status(400).json({
+      error: 'Doctor ID must be 3-32 characters (letters, numbers, _, ., - only).',
+    });
+    return;
+  }
+  if (displayName.length < 2 || displayName.length > 80) {
+    res.status(400).json({ error: 'Doctor full name must be between 2 and 80 characters.' });
+    return;
+  }
+  if (!VALID_DEPARTMENTS.has(department as Department)) {
+    res.status(400).json({ error: 'Select a valid medical field / department.' });
+    return;
+  }
+  if (password.length < 6 || password.length > 128) {
+    res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    return;
+  }
+
+  const created = campDb.registerDoctorAccount({
+    username,
+    password,
+    displayName,
+    department: department as Department,
+    stationId,
+  });
+  if (!created.ok) {
+    res.status(created.status).json({ error: created.error });
+    return;
+  }
+
+  res.status(201).json({
+    doctor: created.doctor,
+    message: 'Doctor account created. Pending host approval before you can sign in.',
+  });
+});
+
+app.get('/api/host/doctors', requireRole(['host']), (_req, res) => {
+  res.json({
+    doctors: campDb.listDoctors(),
+    stations: campDb.getStations(),
+  });
+});
+
+app.patch('/api/host/doctors/:id', requireRole(['host']), (req, res) => {
+  const body = req.body ?? {};
+  const hasStatus = body.approvalStatus !== undefined;
+  const hasStation = body.stationId !== undefined;
+
+  if (!hasStatus && !hasStation) {
+    res.status(400).json({ error: 'Provide approvalStatus or stationId to update.' });
+    return;
+  }
+
+  let approvalStatus: ApprovalStatus | undefined;
+  if (hasStatus) {
+    if (typeof body.approvalStatus !== 'string' || !VALID_APPROVAL_STATUSES.has(body.approvalStatus as ApprovalStatus)) {
+      res.status(400).json({ error: 'Invalid approvalStatus. Use pending, approved, or rejected.' });
+      return;
+    }
+    approvalStatus = body.approvalStatus as ApprovalStatus;
+  }
+
+  let stationId: string | null | undefined;
+  if (hasStation) {
+    if (body.stationId !== null && typeof body.stationId !== 'string') {
+      res.status(400).json({ error: 'stationId must be a string or null.' });
+      return;
+    }
+    stationId = body.stationId;
+  }
+
+  const result = campDb.updateDoctorByHost(req.params.id, { approvalStatus, stationId });
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.json({ doctor: result.doctor });
 });
 
 app.get('/api/public/overview', (_req, res) => {
@@ -157,6 +264,7 @@ app.get('/api/state', requireRole(['host']), (_req, res) => {
   const corridorWarnings = detectCorridorWarnings(stations, nodes, edges, tokens);
   const rebalanceSuggestions = rebalanceWaitingTokens(stations, nodes, edges, tokens);
   const gsmLogs = campDb.getGsmLogs(40);
+  const doctors = campDb.listDoctors();
 
   res.json({
     nodes,
@@ -167,24 +275,62 @@ app.get('/api/state', requireRole(['host']), (_req, res) => {
     rebalanceSuggestions,
     tokens,
     gsmLogs,
+    doctors,
   });
 });
 
 app.get('/api/doctor/queue', requireRole(['doctor', 'host']), (req: AuthedRequest, res) => {
-  const stations = campDb.getStations();
-  const requestedStationId = typeof req.query.station_id === 'string' ? req.query.station_id : '';
-  const defaultStationId = req.authSession?.stationId || stations[0]?.id || '';
+  const allStations = campDb.getStations();
+  const session = req.authSession!;
+  const isDoctor = session.role === 'doctor';
+  const doctorDepartment = isDoctor
+    ? session.department || allStations.find((s) => s.id === session.stationId)?.department || null
+    : null;
+
+  if (isDoctor && !doctorDepartment) {
+    res.status(403).json({ error: 'Doctor account is not assigned to a medical field.' });
+    return;
+  }
+
+  const stations = isDoctor
+    ? allStations.filter((s) => s.department === doctorDepartment)
+    : allStations;
+
+  const requestedStationId = typeof req.query.station_id === 'string' ? req.query.station_id.trim() : '';
+  if (isDoctor && requestedStationId) {
+    const requested = allStations.find((s) => s.id === requestedStationId);
+    if (!requested) {
+      res.status(404).json({ error: 'Selected medical booth not found.' });
+      return;
+    }
+    if (requested.department !== doctorDepartment) {
+      res.status(403).json({
+        error: `Access restricted to ${DEPARTMENT_LABELS[doctorDepartment!]} patients and booths only.`,
+      });
+      return;
+    }
+  }
+
+  const defaultStationId =
+    (session.stationId && stations.some((s) => s.id === session.stationId) ? session.stationId : '') ||
+    stations[0]?.id ||
+    '';
   const targetStationId = requestedStationId || defaultStationId;
 
   const station = stations.find((s) => s.id === targetStationId) || stations[0];
   if (!station) {
-    res.status(404).json({ error: 'No medical booths configured.' });
+    res.status(404).json({ error: 'No medical booths configured for your department.' });
     return;
   }
 
   const tokens = campDb.getTokens();
-  const stationTokens = tokens.filter((t) => t.assignedStationId === station.id);
-  const activeToken = stationTokens.find((t) => t.status === 'in_service') || null;
+  const stationTokens = tokens.filter(
+    (t) => t.assignedStationId === station.id && (!isDoctor || t.currentDepartment === doctorDepartment)
+  );
+  const activeTokens = stationTokens
+    .filter((t) => t.status === 'in_service')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const activeToken = activeTokens[0] || null;
   const pagingTokens = stationTokens
     .filter((t) => t.status === 'paging')
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -200,11 +346,13 @@ app.get('/api/doctor/queue', requireRole(['doctor', 'host']), (req: AuthedReques
   const allStationMetrics = stations.map((s) => computeBoothMetrics(s, tokens));
 
   res.json({
+    doctorDepartment,
     station,
     stations,
     metrics,
     allStationMetrics,
     activeToken,
+    activeTokens,
     pagingTokens,
     waitingTokens,
     completedRecent,
@@ -362,7 +510,7 @@ app.post('/api/tokens', (req: AuthedRequest, res) => {
   });
 });
 
-app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, res) => {
+app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req: AuthedRequest, res) => {
   const token = campDb.findTokenByIdentifier(req.params.tokenId);
   if (!token) {
     res.status(404).json({ error: 'Token not found.' });
@@ -378,6 +526,19 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
   const nodes = campDb.getNodes();
   const edges = campDb.getEdges();
   const stations = campDb.getStations();
+  const session = req.authSession!;
+  if (session.role === 'doctor') {
+    const doctorDepartment =
+      session.department || stations.find((s) => s.id === session.stationId)?.department || null;
+    if (!doctorDepartment || token.currentDepartment !== doctorDepartment) {
+      res.status(403).json({
+        error: `Access denied: this patient belongs to ${
+          token.currentDepartment ? DEPARTMENT_LABELS[token.currentDepartment] : 'another stage'
+        }, not your registered field (${doctorDepartment ? DEPARTMENT_LABELS[doctorDepartment] : 'unknown'}).`,
+      });
+      return;
+    }
+  }
   const now = new Date().toISOString();
 
   if (action === 'page') {
@@ -397,6 +558,12 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
       queuePosition: 1,
       estimatedWaitMinutes: 0,
     });
+    const spokenPageMsg =
+      token.preferredLang === 'hi-IN'
+        ? speech.speechHi
+        : token.preferredLang === 'en-IN'
+          ? speech.speechEn
+          : speech.speechKn;
     campDb.addGsmLog({
       tokenId: token.id,
       tokenNumber: token.tokenNumber,
@@ -404,26 +571,55 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
       rings: 2,
       channel: 'USB-GSM + PA',
       lang: token.preferredLang,
-      message: `2-ring call-to-booth alert: ${token.tokenNumber} paged to ${st?.name || 'Booth'} — "${token.preferredLang === 'hi-IN' ? speech.speechHi : speech.speechKn}"`,
+      message: `2-ring call-to-booth alert: ${token.tokenNumber} paged to ${st?.name || 'Booth'} — "${spokenPageMsg}"`,
     });
 
     const updated = campDb.findTokenByIdentifier(token.id)!;
-    res.json({ token: updated, promotedNextToken: null, rebalanceMoves: [] });
+    res.json({ token: updated, promotedNextToken: null, rebalanceMoves: [], emaUpdate: null });
     return;
   }
 
   if (action === 'start') {
     campDb.db
-      .prepare(`UPDATE tokens SET status = 'in_service', auto_notified_next = 0, updated_at = ? WHERE id = ?`)
-      .run(now, token.id);
+      .prepare(
+        `UPDATE tokens SET status = 'in_service', started_at = ?, auto_notified_next = 0, updated_at = ? WHERE id = ?`
+      )
+      .run(now, now, token.id);
     const updated = campDb.findTokenByIdentifier(token.id)!;
-    res.json({ token: updated, promotedNextToken: null, rebalanceMoves: [] });
+    res.json({ token: updated, promotedNextToken: null, rebalanceMoves: [], emaUpdate: null });
     return;
   }
 
   // action === 'done'
   const previousStationId = token.assignedStationId;
-  const previousStation = stations.find((s) => s.id === previousStationId) || null;
+  let stationsSnapshot = stations;
+  let previousStation = stationsSnapshot.find((s) => s.id === previousStationId) || null;
+  let emaUpdate: {
+    stationId: string;
+    stationName: string;
+    previousAvgServiceSec: number;
+    newAvgServiceSec: number;
+    actualServiceSec: number;
+  } | null = null;
+
+  if (previousStation && token.startedAt) {
+    const ema = calculateEmaServiceSec(previousStation.avgServiceSec, token.startedAt, now, 0.25);
+    if (ema.updated && ema.actualSec !== null) {
+      campDb.db
+        .prepare('UPDATE stations SET avg_service_sec = ? WHERE id = ?')
+        .run(ema.newAvgSec, previousStation.id);
+      emaUpdate = {
+        stationId: previousStation.id,
+        stationName: previousStation.name,
+        previousAvgServiceSec: previousStation.avgServiceSec,
+        newAvgServiceSec: ema.newAvgSec,
+        actualServiceSec: ema.actualSec,
+      };
+      stationsSnapshot = campDb.getStations();
+      previousStation = stationsSnapshot.find((s) => s.id === previousStationId) || previousStation;
+    }
+  }
+
   const completedSet = new Set<Department>(token.completedStations);
   if (token.currentDepartment) {
     completedSet.add(token.currentDepartment);
@@ -436,7 +632,7 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
 
   if (remaining.length > 0) {
     const nextDept = remaining[0];
-    const bestChoice = chooseBestStation(nextDept, fromNodeId, stations, nodes, edges, currentTokens);
+    const bestChoice = chooseBestStation(nextDept, fromNodeId, stationsSnapshot, nodes, edges, currentTokens);
     const nextStationId = bestChoice?.station.id ?? null;
     const nextSeq = token.nextAlertSeq + 1;
 
@@ -444,8 +640,8 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
       .prepare(
         `UPDATE tokens
          SET completed_stations_json = ?, current_department = ?, assigned_station_id = ?,
-             status = 'waiting', last_checkpoint_node_id = ?, auto_notified_next = 1,
-             next_alert_seq = ?, updated_at = ?
+             status = 'waiting', last_checkpoint_node_id = ?, started_at = NULL,
+             auto_notified_next = 1, next_alert_seq = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -473,8 +669,8 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
       .prepare(
         `UPDATE tokens
          SET completed_stations_json = ?, current_department = NULL, assigned_station_id = NULL,
-             status = 'completed', last_checkpoint_node_id = ?, auto_notified_next = 1,
-             next_alert_seq = ?, updated_at = ?
+             status = 'completed', last_checkpoint_node_id = ?, started_at = NULL,
+             auto_notified_next = 1, next_alert_seq = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(JSON.stringify(completedStations), fromNodeId, nextSeq, now, token.id);
@@ -523,6 +719,12 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
             queuePosition: 1,
             estimatedWaitMinutes: 0,
           });
+          const spokenNextMsg =
+            promotedNextToken.preferredLang === 'hi-IN'
+              ? speech.speechHi
+              : promotedNextToken.preferredLang === 'en-IN'
+                ? speech.speechEn
+                : speech.speechKn;
           campDb.addGsmLog({
             tokenId: promotedNextToken.id,
             tokenNumber: promotedNextToken.tokenNumber,
@@ -530,7 +732,7 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
             rings: 2,
             channel: 'Auto-Advance GSM + PA',
             lang: promotedNextToken.preferredLang,
-            message: `Auto-alerted next patient ${promotedNextToken.tokenNumber} (${promotedNextToken.patientName}) for ${previousStation?.name || 'Booth'} — "${promotedNextToken.preferredLang === 'hi-IN' ? speech.speechHi : speech.speechKn}"`,
+            message: `Auto-alerted next patient ${promotedNextToken.tokenNumber} (${promotedNextToken.patientName}) for ${previousStation?.name || 'Booth'} — "${spokenNextMsg}"`,
           });
         }
       }
@@ -544,6 +746,7 @@ app.post('/api/tokens/:tokenId/advance', requireRole(['doctor', 'host']), (req, 
     token: updated,
     promotedNextToken,
     rebalanceMoves,
+    emaUpdate,
   });
 });
 
@@ -639,13 +842,22 @@ app.patch('/api/map/nodes/:id', requireRole(['host']), (req, res) => {
   });
 });
 
-app.patch('/api/stations/:id', requireRole(['host', 'doctor']), (req, res) => {
+app.patch('/api/stations/:id', requireRole(['host', 'doctor']), (req: AuthedRequest, res) => {
   const stationId = req.params.id;
   const stations = campDb.getStations();
   const station = stations.find((s) => s.id === stationId);
   if (!station) {
     res.status(404).json({ error: 'Station not found.' });
     return;
+  }
+  const session = req.authSession!;
+  if (session.role === 'doctor') {
+    const doctorDepartment =
+      session.department || stations.find((s) => s.id === session.stationId)?.department || null;
+    if (!doctorDepartment || station.department !== doctorDepartment) {
+      res.status(403).json({ error: 'Doctors can only update booths within their own department.' });
+      return;
+    }
   }
   const isOpen = typeof req.body?.isOpen === 'boolean' ? req.body.isOpen : station.isOpen;
   campDb.db.prepare('UPDATE stations SET is_open = ? WHERE id = ?').run(isOpen ? 1 : 0, stationId);
@@ -656,10 +868,11 @@ app.patch('/api/stations/:id', requireRole(['host', 'doctor']), (req, res) => {
 // Serve static offline-first frontend files directly (zero external CDN dependencies)
 app.get('/styles.css', (_req, res) => res.sendFile(path.join(frontendDir, 'styles.css')));
 app.get('/shared.js', (_req, res) => res.sendFile(path.join(frontendDir, 'shared.js')));
+app.get('/qrcode.js', (_req, res) => res.sendFile(path.join(frontendDir, 'qrcode.js')));
 app.get(['/', '/index.html'], (_req, res) => res.sendFile(path.join(frontendDir, 'index.html')));
 app.get(['/host', '/host.html'], (_req, res) => res.sendFile(path.join(frontendDir, 'host.html')));
 app.get(['/doctor', '/doctor.html'], (_req, res) => res.sendFile(path.join(frontendDir, 'doctor.html')));
-app.get(['/patient', '/patient.html'], (_req, res) => res.sendFile(path.join(frontendDir, 'patient.html')));
+app.get(['/p', '/patient', '/patient.html'], (_req, res) => res.sendFile(path.join(frontendDir, 'patient.html')));
 
 const PORT = Number(process.env.PORT || 3000);
 app.listen(PORT, '0.0.0.0', () => {

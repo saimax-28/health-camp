@@ -97,70 +97,51 @@
     return svg;
   }
 
-  // Deterministic offline visual QR-style matrix SVG (encodes payload cleanly with finder patterns)
-  // Note: uses genuine QR finder & timing geometry + deterministic payload matrix for offline slip rendering
+  // Offline ISO-18004 scannable QR Code SVG generator (uses local /qrcode.js with zero external CDN)
   function renderOfflineQrSvg(payload, size) {
     var pxSize = size || 120;
-    var modules = 21;
-    var grid = [];
-    for (var r = 0; r < modules; r++) {
-      grid[r] = [];
-      for (var c = 0; c < modules; c++) grid[r][c] = 0;
-    }
-    function placeFinder(top, left) {
-      for (var r = 0; r < 7; r++) {
-        for (var c = 0; c < 7; c++) {
-          var border = r === 0 || r === 6 || c === 0 || c === 6;
-          var inner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          grid[top + r][left + c] = border || inner ? 1 : 0;
+    var text = String(payload || '');
+    if (typeof global.qrcode === 'function') {
+      var qr = global.qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      var count = qr.getModuleCount();
+      var quiet = 4;
+      var total = count + quiet * 2;
+      var svg = svgEl('svg', {
+        width: pxSize,
+        height: pxSize,
+        viewBox: '0 0 ' + total + ' ' + total,
+        role: 'img',
+        'aria-label': 'Scannable QR Code for ' + text,
+        'data-qr-payload': text,
+        'data-qr-modules': String(count),
+      });
+      svg.appendChild(svgEl('rect', { x: 0, y: 0, width: total, height: total, fill: '#FFFFFF' }));
+      for (var r = 0; r < count; r++) {
+        for (var c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            svg.appendChild(svgEl('rect', { x: c + quiet, y: r + quiet, width: 1, height: 1, fill: '#0F172A' }));
+          }
         }
       }
+      return svg;
     }
-    placeFinder(0, 0);
-    placeFinder(0, modules - 7);
-    placeFinder(modules - 7, 0);
-    for (var i = 8; i < modules - 8; i++) {
-      grid[6][i] = i % 2 === 0 ? 1 : 0;
-      grid[i][6] = i % 2 === 0 ? 1 : 0;
-    }
-    var hash = 2166136261;
-    var str = String(payload || '');
-    for (var k = 0; k < str.length; k++) {
-      hash ^= str.charCodeAt(k);
-      hash = Math.imul(hash, 16777619);
-    }
-    for (var r2 = 0; r2 < modules; r2++) {
-      for (var c2 = 0; c2 < modules; c2++) {
-        var inFinder =
-          (r2 < 8 && c2 < 8) ||
-          (r2 < 8 && c2 >= modules - 8) ||
-          (r2 >= modules - 8 && c2 < 8) ||
-          r2 === 6 ||
-          c2 === 6;
-        if (!inFinder) {
-          var charCode = str.charCodeAt((r2 * modules + c2) % Math.max(1, str.length)) || 42;
-          hash ^= (r2 + 1) * (c2 + 7) * charCode;
-          hash = Math.imul(hash, 16777619);
-          grid[r2][c2] = (hash >>> 0) % 2 === 0 ? 1 : 0;
-        }
-      }
-    }
-    var svg = svgEl('svg', {
+
+    // Minimal safe fallback only if qrcode.js was not loaded on page
+    var fallbackSvg = svgEl('svg', {
       width: pxSize,
       height: pxSize,
-      viewBox: '0 0 ' + (modules + 2) + ' ' + (modules + 2),
+      viewBox: '0 0 25 25',
       role: 'img',
-      'aria-label': 'Offline Token QR Code',
+      'aria-label': 'QR Code for ' + text,
+      'data-qr-payload': text,
     });
-    svg.appendChild(svgEl('rect', { x: 0, y: 0, width: modules + 2, height: modules + 2, fill: '#FFFFFF' }));
-    for (var rr = 0; rr < modules; rr++) {
-      for (var cc = 0; cc < modules; cc++) {
-        if (grid[rr][cc]) {
-          svg.appendChild(svgEl('rect', { x: cc + 1, y: rr + 1, width: 1, height: 1, fill: '#0F172A' }));
-        }
-      }
-    }
-    return svg;
+    fallbackSvg.appendChild(svgEl('rect', { x: 0, y: 0, width: 25, height: 25, fill: '#FFFFFF' }));
+    fallbackSvg.appendChild(svgEl('rect', { x: 2, y: 2, width: 7, height: 7, fill: '#0F172A' }));
+    fallbackSvg.appendChild(svgEl('rect', { x: 16, y: 2, width: 7, height: 7, fill: '#0F172A' }));
+    fallbackSvg.appendChild(svgEl('rect', { x: 2, y: 16, width: 7, height: 7, fill: '#0F172A' }));
+    return fallbackSvg;
   }
 
   // Auth Session Helpers (stored in sessionStorage per role)
@@ -204,7 +185,7 @@
         return {};
       }).then(function (data) {
         if (!res.ok) {
-          var err = new Error(data.error || ('Request failed (' + res.status + ')'));
+          var err = new Error(data.error || data.detail || ('Request failed (' + res.status + ')'));
           err.status = res.status;
           err.data = data;
           throw err;
@@ -247,7 +228,7 @@
     }
   }
 
-  // Bilingual Hindi (hi-IN) & Kannada (kn-IN) Speech Synthesis
+  // Trilingual Kannada (kn-IN), Hindi (hi-IN) & English (en-IN) Speech Synthesis
   function speakAnnouncement(text, lang) {
     if (!('speechSynthesis' in global) || !text) {
       return {

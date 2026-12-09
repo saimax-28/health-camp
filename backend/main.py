@@ -11,6 +11,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import uuid
@@ -23,9 +24,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 Department = Literal["vitals", "lab", "eye", "general", "pharmacy"]
+ApprovalStatus = Literal["pending", "approved", "rejected"]
 TokenStatus = Literal["waiting", "paging", "in_service", "completed"]
-SpeechLang = Literal["hi-IN", "kn-IN"]
+SpeechLang = Literal["hi-IN", "kn-IN", "en-IN"]
 NodeType = Literal["entry", "checkpoint", "booth"]
+
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9_.-]{3,32}$")
 
 SCALE_SVG_UNITS_PER_METER = 12.0
 REBALANCE_MIN_SAVINGS_SEC = 180
@@ -112,7 +116,10 @@ def init_db_and_seed() -> None:
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL CHECK (role IN ('host', 'doctor')),
                 display_name TEXT NOT NULL,
-                station_id TEXT
+                station_id TEXT,
+                department TEXT CHECK (department IN ('vitals', 'lab', 'eye', 'general', 'pharmacy') OR department IS NULL),
+                approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+                created_at TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -164,7 +171,7 @@ def init_db_and_seed() -> None:
                 patient_name TEXT NOT NULL,
                 age INTEGER,
                 phone TEXT,
-                preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN')),
+                preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN', 'en-IN')),
                 buddy_group_id TEXT,
                 required_stations_json TEXT NOT NULL,
                 completed_stations_json TEXT NOT NULL,
@@ -172,6 +179,7 @@ def init_db_and_seed() -> None:
                 assigned_station_id TEXT,
                 status TEXT NOT NULL CHECK (status IN ('waiting', 'paging', 'in_service', 'completed')),
                 last_checkpoint_node_id TEXT NOT NULL,
+                started_at TEXT,
                 auto_notified_next INTEGER NOT NULL DEFAULT 0,
                 next_alert_seq INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -187,13 +195,103 @@ def init_db_and_seed() -> None:
                 phone TEXT NOT NULL,
                 rings INTEGER NOT NULL,
                 channel TEXT NOT NULL,
-                lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN')),
+                lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN', 'en-IN')),
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (token_id) REFERENCES tokens(id) ON DELETE SET NULL
             );
             """
         )
+
+        tokens_meta = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tokens'").fetchone()
+        if tokens_meta and "'en-IN'" not in (tokens_meta["sql"] or ""):
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.executescript(
+                """
+                BEGIN;
+                CREATE TABLE tokens_migrated (
+                    id TEXT PRIMARY KEY,
+                    token_number TEXT UNIQUE NOT NULL,
+                    patient_name TEXT NOT NULL,
+                    age INTEGER,
+                    phone TEXT,
+                    preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN', 'en-IN')),
+                    buddy_group_id TEXT,
+                    required_stations_json TEXT NOT NULL,
+                    completed_stations_json TEXT NOT NULL,
+                    current_department TEXT,
+                    assigned_station_id TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('waiting', 'paging', 'in_service', 'completed')),
+                    last_checkpoint_node_id TEXT NOT NULL,
+                    started_at TEXT,
+                    auto_notified_next INTEGER NOT NULL DEFAULT 0,
+                    next_alert_seq INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (assigned_station_id) REFERENCES stations(id) ON DELETE SET NULL,
+                    FOREIGN KEY (last_checkpoint_node_id) REFERENCES map_nodes(id)
+                );
+                INSERT INTO tokens_migrated SELECT
+                    id, token_number, patient_name, age, phone, preferred_lang, buddy_group_id,
+                    required_stations_json, completed_stations_json, current_department, assigned_station_id,
+                    status, last_checkpoint_node_id, NULL, auto_notified_next, next_alert_seq, created_at, updated_at
+                FROM tokens;
+                DROP TABLE tokens;
+                ALTER TABLE tokens_migrated RENAME TO tokens;
+                COMMIT;
+                """
+            )
+            conn.execute("PRAGMA foreign_keys = ON")
+
+        logs_meta = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gsm_logs'").fetchone()
+        if logs_meta and "'en-IN'" not in (logs_meta["sql"] or ""):
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.executescript(
+                """
+                BEGIN;
+                CREATE TABLE gsm_logs_migrated (
+                    id TEXT PRIMARY KEY,
+                    token_id TEXT,
+                    token_number TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    rings INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN', 'en-IN')),
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (token_id) REFERENCES tokens(id) ON DELETE SET NULL
+                );
+                INSERT INTO gsm_logs_migrated SELECT * FROM gsm_logs;
+                DROP TABLE gsm_logs;
+                ALTER TABLE gsm_logs_migrated RENAME TO gsm_logs;
+                COMMIT;
+                """
+            )
+            conn.execute("PRAGMA foreign_keys = ON")
+
+        user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "department" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN department TEXT CHECK (department IN ('vitals', 'lab', 'eye', 'general', 'pharmacy') OR department IS NULL)"
+            )
+        if "approval_status" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected'))"
+            )
+        if "created_at" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """
+            UPDATE users
+            SET department = (SELECT s.department FROM stations s WHERE s.id = users.station_id)
+            WHERE role = 'doctor' AND department IS NULL AND station_id IS NOT NULL
+            """
+        )
+        conn.execute("UPDATE users SET created_at = ? WHERE created_at = ''", (utc_now_iso(),))
+        token_cols = {r["name"] for r in conn.execute("PRAGMA table_info(tokens)").fetchall()}
+        if "started_at" not in token_cols:
+            conn.execute("ALTER TABLE tokens ADD COLUMN started_at TEXT")
+        conn.execute("UPDATE tokens SET started_at = updated_at WHERE status = 'in_service' AND started_at IS NULL")
 
         cnt = conn.execute("SELECT COUNT(*) AS cnt FROM map_nodes").fetchone()["cnt"]
         if cnt > 0:
@@ -255,16 +353,17 @@ def init_db_and_seed() -> None:
 
         host_pw = os.getenv("HOST_INITIAL_PASSWORD", "camp123")
         doc_pw = os.getenv("DOCTOR_INITIAL_PASSWORD", "doc123")
+        seed_created = utc_now_iso()
         users = [
-            ("u_host", "host", hash_password(host_pw), "host", "Priya Nair (Camp Organizer)", None),
-            ("u_dr_vitals", "dr_vitals", hash_password(doc_pw), "doctor", "Dr. Kavita Rao", "st_vitals_1"),
-            ("u_dr_eye", "dr_eye", hash_password(doc_pw), "doctor", "Dr. Raghavendra Joshi", "st_eye_1"),
-            ("u_dr_gen", "dr_gen", hash_password(doc_pw), "doctor", "Dr. Anand Kulkarni", "st_gen_1"),
-            ("u_dr_lab", "dr_lab", hash_password(doc_pw), "doctor", "Dr. Meera Deshmukh", "st_lab_1"),
-            ("u_dr_pharm", "dr_pharm", hash_password(doc_pw), "doctor", "Pharmacist Ramesh Gowda", "st_pharm_1"),
+            ("u_host", "host", hash_password(host_pw), "host", "Priya Nair (Camp Organizer)", None, None, "approved", seed_created),
+            ("u_dr_vitals", "dr_vitals", hash_password(doc_pw), "doctor", "Dr. Kavita Rao", "st_vitals_1", "vitals", "approved", seed_created),
+            ("u_dr_eye", "dr_eye", hash_password(doc_pw), "doctor", "Dr. Raghavendra Joshi", "st_eye_1", "eye", "approved", seed_created),
+            ("u_dr_gen", "dr_gen", hash_password(doc_pw), "doctor", "Dr. Anand Kulkarni", "st_gen_1", "general", "approved", seed_created),
+            ("u_dr_lab", "dr_lab", hash_password(doc_pw), "doctor", "Dr. Meera Deshmukh", "st_lab_1", "lab", "approved", seed_created),
+            ("u_dr_pharm", "dr_pharm", hash_password(doc_pw), "doctor", "Pharmacist Ramesh Gowda", "st_pharm_1", "pharmacy", "approved", seed_created),
         ]
         conn.executemany(
-            "INSERT INTO users (id, username, password_hash, role, display_name, station_id) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO users (id, username, password_hash, role, display_name, station_id, department, approval_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             users,
         )
 
@@ -298,13 +397,13 @@ def init_db_and_seed() -> None:
                 INSERT INTO tokens (
                     id, token_number, patient_name, age, phone, preferred_lang, buddy_group_id,
                     required_stations_json, completed_stations_json, current_department, assigned_station_id,
-                    status, last_checkpoint_node_id, auto_notified_next, next_alert_seq, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, last_checkpoint_node_id, started_at, auto_notified_next, next_alert_seq, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tid, tnum, name, age, phone, lang, buddy,
                     json.dumps(req), json.dumps(comp), dept, sid,
-                    status, cp, 1 if status == "paging" else 0, 1 if status == "paging" else 0, ts, ts,
+                    status, cp, ts if status == "in_service" else None, 1 if status == "paging" else 0, 1 if status == "paging" else 0, ts, ts,
                 ),
             )
 
@@ -366,7 +465,7 @@ def a_star_path(nodes: list[dict], edges: list[dict], start_id: str, goal_id: st
             return {
                 "pathIds": path_ids,
                 "distanceMeters": dist_m,
-                "walkingSeconds": round(dist_m * 1.1),
+                "walkingSeconds": round(dist_m / 1.1),
                 "landmarkCues": cues,
             }
 
@@ -383,9 +482,78 @@ def a_star_path(nodes: list[dict], edges: list[dict], start_id: str, goal_id: st
     return {
         "pathIds": [start_id, goal_id],
         "distanceMeters": fallback,
-        "walkingSeconds": round(fallback * 1.2),
+        "walkingSeconds": round(fallback / 1.1),
         "landmarkCues": [c for c in (start["landmarkCue"], goal["landmarkCue"]) if c],
     }
+
+
+def calculate_token_wait(
+    status: str,
+    queue_ahead_count: int,
+    has_in_service: bool,
+    avg_service_sec: int,
+    distance_meters: int = 0,
+) -> dict:
+    walk_sec_raw = (distance_meters / 1.1) if distance_meters > 0 else 0.0
+    walk_sec = round(walk_sec_raw)
+
+    if status == "paging":
+        return {
+            "estimatedWaitSec": 0,
+            "estimatedWaitMinutes": 0,
+            "estimatedWaitText": "0 min (Your Turn Now)",
+            "walkSec": walk_sec,
+            "totalEtaMinutes": math.ceil(walk_sec_raw / 60) if walk_sec_raw > 0 else 0,
+        }
+
+    if status in ("in_service", "completed"):
+        return {
+            "estimatedWaitSec": 0,
+            "estimatedWaitMinutes": 0,
+            "estimatedWaitText": "0 min",
+            "walkSec": 0,
+            "totalEtaMinutes": 0,
+        }
+
+    k = max(0, queue_ahead_count)
+    if k == 0 and not has_in_service:
+        return {
+            "estimatedWaitSec": 0,
+            "estimatedWaitMinutes": 0,
+            "estimatedWaitText": "0 min (Your Turn Now)",
+            "walkSec": walk_sec,
+            "totalEtaMinutes": math.ceil(walk_sec_raw / 60) if walk_sec_raw > 0 else 0,
+        }
+
+    rem_sec = round(avg_service_sec * 0.5) if has_in_service else 0
+    wait_sec = k * avg_service_sec + rem_sec
+    wait_min = math.ceil(wait_sec / 60)
+    return {
+        "estimatedWaitSec": wait_sec,
+        "estimatedWaitMinutes": wait_min,
+        "estimatedWaitText": f"{wait_min} min",
+        "walkSec": walk_sec,
+        "totalEtaMinutes": math.ceil((wait_sec + walk_sec_raw) / 60),
+    }
+
+
+def calculate_ema_service_sec(
+    old_avg_sec: int,
+    started_at_iso: Optional[str],
+    completed_at_iso: str,
+    alpha: float = 0.25,
+) -> dict:
+    if not started_at_iso:
+        return {"updated": False, "actualSec": None, "newAvgSec": round(old_avg_sec)}
+    try:
+        start_dt = datetime.fromisoformat(started_at_iso.replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(completed_at_iso.replace("Z", "+00:00"))
+    except ValueError:
+        return {"updated": False, "actualSec": None, "newAvgSec": round(old_avg_sec)}
+    raw_sec = (end_dt - start_dt).total_seconds()
+    actual_sec = max(15, min(3600, round(raw_sec)))
+    new_avg_sec = max(15, min(3600, round(alpha * actual_sec + (1.0 - alpha) * old_avg_sec)))
+    return {"updated": True, "actualSec": actual_sec, "newAvgSec": new_avg_sec}
 
 
 def compute_booth_metrics(station: dict, tokens: list[dict]) -> dict:
@@ -393,8 +561,10 @@ def compute_booth_metrics(station: dict, tokens: list[dict]) -> dict:
     waiting = sum(1 for t in st_tokens if t["status"] == "waiting")
     paging = sum(1 for t in st_tokens if t["status"] == "paging")
     in_service = sum(1 for t in st_tokens if t["status"] == "in_service")
-    wait_sec = (waiting + paging) * station["avgServiceSec"] + (round(station["avgServiceSec"] * 0.5) if in_service else 0)
-    wait_min = round(wait_sec / 60)
+    k = waiting + paging
+    rem_sec = round(station["avgServiceSec"] * 0.5) if in_service else 0
+    wait_sec = k * station["avgServiceSec"] + rem_sec
+    wait_min = math.ceil(wait_sec / 60)
     if wait_min < 10:
         congestion, label = "green", "Smooth (<10m)"
     elif wait_min <= 25:
@@ -488,7 +658,7 @@ def choose_best_station(
     for st in candidates:
         m = compute_booth_metrics(st, filtered)
         route = a_star_path(nodes, edges, current_node_id, st["nodeId"])
-        walk_pen = round(route["distanceMeters"] * 1.5)
+        walk_pen = round(route["distanceMeters"] / 1.1)
         score = m["estimatedWaitSec"] + walk_pen
         if best is None or score < best["totalScoreSec"]:
             best = {
@@ -536,7 +706,7 @@ def rebalance_waiting_tokens(stations: list[dict], nodes: list[dict], edges: lis
         mids = {m["id"] for m in members}
         cur_metrics = compute_booth_metrics(cur_st, [t for t in working if t["id"] not in mids])
         cur_route = a_star_path(nodes, edges, tok["lastCheckpointNodeId"], cur_st["nodeId"])
-        cur_score = cur_metrics["estimatedWaitSec"] + round(cur_route["distanceMeters"] * 1.5)
+        cur_score = cur_metrics["estimatedWaitSec"] + round(cur_route["distanceMeters"] / 1.1)
         best = choose_best_station(tok["currentDepartment"], tok["lastCheckpointNodeId"], stations, nodes, edges, working, mids)
         if best and best["station"]["id"] != cur_st["id"] and (cur_score - best["totalScoreSec"]) >= REBALANCE_MIN_SAVINGS_SEC:
             for m in members:
@@ -562,29 +732,35 @@ def build_speech_messages(
     status: str,
     queue_position: Optional[int],
     wait_min: int,
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     dept_hi = DEPARTMENT_LABELS_HI.get(department or "", "")
     dept_kn = DEPARTMENT_LABELS_KN.get(department or "", "")
+    dept_en = DEPARTMENT_LABELS.get(department or "", "")
     if status == "completed":
         return (
             f"टोकन नंबर {token_number}। आपकी स्वास्थ्य जांच पूरी हो गई है। धन्यवाद।",
             f"ಟೋಕನ್ ಸಂಖ್ಯೆ {token_number}. ನಿಮ್ಮ ಆರೋಗ್ಯ ತಪಾಸಣೆ ಪೂರ್ಣಗೊಂಡಿದೆ. ಧನ್ಯವಾದಗಳು.",
+            f"Token number {token_number}. All your health checkups are completed. Thank you.",
         )
     if status == "paging":
         return (
             f"ध्यान दें। टोकन नंबर {token_number}, कृपया अभी {station_name}, {dept_hi} पर जाएं। अब आपकी बारी है।",
             f"ಗಮನಿಸಿ. ಟೋಕನ್ ಸಂಖ್ಯೆ {token_number}, ದಯವಿಟ್ಟು ತಕ್ಷಣ {station_name}, {dept_kn} ಗೆ ಬನ್ನಿ. ಈಗ ನಿಮ್ಮ ಸರದಿ.",
+            f"Attention. Token number {token_number}, please proceed immediately to {station_name}, {dept_en}. It is your turn now.",
         )
     if status == "in_service":
         return (
             f"टोकन नंबर {token_number}, आपकी जांच {station_name} में चल रही है।",
             f"ಟೋಕನ್ ಸಂಖ್ಯೆ {token_number}, ನಿಮ್ಮ ತಪಾಸಣೆ {station_name} ನಲ್ಲಿ ನಡೆಯುತ್ತಿದೆ.",
+            f"Token number {token_number}, your consultation is currently in progress at {station_name}.",
         )
     pos_hi = "आप लाइन में पहले नंबर पर हैं" if queue_position == 1 else f"आप लाइन में नंबर {queue_position or 1} पर हैं"
     pos_kn = "ನೀವು ಸರದಿಯಲ್ಲಿ ಮೊದಲ ಸ್ಥಾನದಲ್ಲಿದ್ದೀರಿ" if queue_position == 1 else f"ನೀವು ಸರದಿಯಲ್ಲಿ {queue_position or 1} ನೇ ಸ್ಥಾನದಲ್ಲಿದ್ದೀರಿ"
+    pos_en = "You are number 1 in the queue" if queue_position == 1 else f"You are number {queue_position or 1} in the queue"
     return (
         f"टोकन नंबर {token_number}। {pos_hi}। आपका अगला बूथ {station_name}, {dept_hi} है। अनुमानित प्रतीक्षा समय {wait_min} मिनट है।",
         f"ಟೋಕನ್ ಸಂಖ್ಯೆ {token_number}. {pos_kn}. ನಿಮ್ಮ ಮುಂದಿನ ಬೂತ್ {station_name}, {dept_kn}. ಅಂದಾಜು ಕಾಯುವ ಸಮಯ {wait_min} ನಿಮಿಷಗಳು.",
+        f"Token number {token_number}. {pos_en}. Your next booth is {station_name}, {dept_en}. Estimated waiting time is {wait_min} minutes.",
     )
 
 
@@ -631,6 +807,7 @@ def row_to_token(r: sqlite3.Row) -> dict:
         "assignedStationId": r["assigned_station_id"],
         "status": r["status"],
         "lastCheckpointNodeId": r["last_checkpoint_node_id"],
+        "startedAt": r["started_at"],
         "autoNotifiedNext": bool(r["auto_notified_next"]),
         "nextAlertSeq": r["next_alert_seq"],
         "createdAt": r["created_at"],
@@ -645,35 +822,43 @@ def build_patient_view(tok: dict, all_tokens: list[dict], stations: list[dict], 
     booth_node = node_by_id.get(assigned_st["nodeId"]) if assigned_st else None
     from_node = node_by_id.get(tok["lastCheckpointNodeId"]) or nodes[0]
 
+    route = (
+        a_star_path(nodes, edges, from_node["id"], booth_node["id"])
+        if from_node and booth_node and tok["status"] != "completed"
+        else {"pathIds": [from_node["id"]] if from_node else [], "distanceMeters": 0, "walkingSeconds": 0, "landmarkCues": []}
+    )
+
     q_pos: Optional[int] = None
     q_text = "Visit Completed"
-    wait_min = 0
+    k_ahead = 0
+    has_in_service = False
     if tok["status"] != "completed" and assigned_st:
         order = {"in_service": 0, "paging": 1, "waiting": 2, "completed": 3}
         booth_q = sorted(
             [t for t in all_tokens if t["assignedStationId"] == assigned_st["id"] and t["status"] != "completed"],
             key=lambda x: (order[x["status"]], x["createdAt"]),
         )
+        has_in_service = any(t["status"] == "in_service" for t in booth_q)
         if tok["status"] == "in_service":
-            q_pos, q_text, wait_min = 0, "In Consultation Now", 0
+            q_pos, q_text = 0, "In Consultation Now"
         elif tok["status"] == "paging":
-            q_pos, q_text, wait_min = 1, "Your Turn Now", 0
+            q_pos, q_text = 1, "Your Turn Now"
         else:
             wp = [t for t in booth_q if t["status"] in ("paging", "waiting")]
             idx = next((i for i, t in enumerate(wp) if t["id"] == tok["id"]), len(wp))
-            rank = idx + 1
-            in_srv = 1 if any(t["status"] == "in_service" for t in booth_q) else 0
-            q_pos = rank
-            q_text = "#1 Next Up" if rank == 1 else f"#{rank} in line"
-            wait_sec = (rank - 1) * assigned_st["avgServiceSec"] + in_srv * round(assigned_st["avgServiceSec"] * 0.5)
-            wait_min = max(1, round(wait_sec / 60))
+            k_ahead = idx
+            q_pos = idx + 1
+            q_text = "#1 Next Up" if q_pos == 1 else f"#{q_pos} in line"
+
+    wait_calc = calculate_token_wait(
+        status=tok["status"],
+        queue_ahead_count=k_ahead,
+        has_in_service=has_in_service,
+        avg_service_sec=assigned_st["avgServiceSec"] if assigned_st else 0,
+        distance_meters=route["distanceMeters"],
+    )
 
     remaining = [{"department": d, "label": DEPARTMENT_LABELS[d]} for d in tok["requiredStations"] if d not in tok["completedStations"]]
-    route = (
-        a_star_path(nodes, edges, from_node["id"], booth_node["id"])
-        if from_node and booth_node and tok["status"] != "completed"
-        else {"pathIds": [from_node["id"]] if from_node else [], "distanceMeters": 0, "walkingSeconds": 0, "landmarkCues": []}
-    )
     buddy_members = (
         [{"tokenId": t["id"], "tokenNumber": t["tokenNumber"], "patientName": t["patientName"]}
          for t in all_tokens if t["buddyGroupId"] == tok["buddyGroupId"] and t["id"] != tok["id"]]
@@ -682,7 +867,9 @@ def build_patient_view(tok: dict, all_tokens: list[dict], stations: list[dict], 
     )
     dept_label = DEPARTMENT_LABELS.get(tok["currentDepartment"] or "", "All Stations Completed")
     next_station_name = assigned_st["name"] if assigned_st else "Exit / Camp Complete"
-    speech_hi, speech_kn = build_speech_messages(tok["tokenNumber"], next_station_name, tok["currentDepartment"], tok["status"], q_pos, wait_min)
+    speech_hi, speech_kn, speech_en = build_speech_messages(
+        tok["tokenNumber"], next_station_name, tok["currentDepartment"], tok["status"], q_pos, wait_calc["estimatedWaitMinutes"]
+    )
 
     return {
         "tokenId": tok["id"],
@@ -693,7 +880,11 @@ def build_patient_view(tok: dict, all_tokens: list[dict], stations: list[dict], 
         "buddyMembers": buddy_members,
         "queuePosition": q_pos,
         "queuePositionText": q_text,
-        "estimatedWaitMinutes": wait_min,
+        "estimatedWaitSec": wait_calc["estimatedWaitSec"],
+        "estimatedWaitMinutes": wait_calc["estimatedWaitMinutes"],
+        "estimatedWaitText": wait_calc["estimatedWaitText"],
+        "walkSec": wait_calc["walkSec"],
+        "totalEtaMinutes": wait_calc["totalEtaMinutes"],
         "assignedDepartment": tok["currentDepartment"],
         "assignedDepartmentLabel": dept_label,
         "status": tok["status"],
@@ -721,6 +912,7 @@ def build_patient_view(tok: dict, all_tokens: list[dict], stations: list[dict], 
         "nextAlertSeq": tok["nextAlertSeq"],
         "speechHi": speech_hi,
         "speechKn": speech_kn,
+        "speechEn": speech_en,
         "updatedAt": tok["updatedAt"],
     }
 
@@ -729,6 +921,19 @@ def build_patient_view(tok: dict, all_tokens: list[dict], stations: list[dict], 
 class LoginBody(BaseModel):
     username: str = Field(..., min_length=1)
     password: str = Field(..., min_length=1)
+
+
+class DoctorRegisterBody(BaseModel):
+    username: str = Field(..., min_length=3, max_length=32)
+    displayName: str = Field(..., min_length=2, max_length=80)
+    department: Department
+    password: str = Field(..., min_length=6, max_length=128)
+    stationId: Optional[str] = None
+
+
+class HostDoctorUpdateBody(BaseModel):
+    approvalStatus: Optional[ApprovalStatus] = None
+    stationId: Optional[str] = None
 
 
 class MemberInput(BaseModel):
@@ -765,6 +970,33 @@ app = FastAPI(title="CampQueue Offline Health Camp Backend", version="1.0.0")
 init_db_and_seed()
 
 
+def row_to_doctor_summary(r: sqlite3.Row) -> dict:
+    return {
+        "id": r["id"],
+        "username": r["username"],
+        "role": "doctor",
+        "displayName": r["display_name"],
+        "stationId": r["station_id"],
+        "department": r["department"] or "general",
+        "approvalStatus": r["approval_status"] or "approved",
+        "createdAt": r["created_at"] or "",
+    }
+
+
+def list_doctors_from_conn(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT * FROM users
+        WHERE role = 'doctor'
+        ORDER BY
+          CASE approval_status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END ASC,
+          created_at DESC,
+          username ASC
+        """
+    ).fetchall()
+    return [row_to_doctor_summary(r) for r in rows]
+
+
 def get_current_session(authorization: Optional[str] = Header(default=None)) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required.")
@@ -774,7 +1006,8 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
     try:
         row = conn.execute(
             """
-            SELECT s.token_hash, s.user_id, s.role, s.station_id, s.expires_at, u.username, u.display_name
+            SELECT s.token_hash, s.user_id, s.role, s.station_id, s.expires_at,
+                   u.username, u.display_name, u.department, u.approval_status
             FROM auth_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? LIMIT 1
             """,
@@ -782,6 +1015,15 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
         ).fetchone()
         if not row:
             raise HTTPException(status_code=401, detail="Invalid or expired session.")
+        if (row["approval_status"] or "approved") != "approved":
+            conn.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (thash,))
+            conn.commit()
+            raise HTTPException(status_code=401, detail="Account access revoked or pending approval.")
+        dept = row["department"]
+        if row["role"] == "doctor" and not dept and row["station_id"]:
+            st = conn.execute("SELECT department FROM stations WHERE id = ?", (row["station_id"],)).fetchone()
+            if st:
+                dept = st["department"]
         return {
             "rawToken": raw,
             "userId": row["user_id"],
@@ -789,6 +1031,7 @@ def get_current_session(authorization: Optional[str] = Header(default=None)) -> 
             "role": row["role"],
             "displayName": row["display_name"],
             "stationId": row["station_id"],
+            "department": dept,
         }
     finally:
         conn.close()
@@ -815,9 +1058,19 @@ def health() -> dict:
 def login(body: LoginBody) -> dict:
     conn = get_conn()
     try:
-        user = conn.execute("SELECT * FROM users WHERE username = ? LIMIT 1", (body.username.strip(),)).fetchone()
+        user = conn.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1", (body.username.strip(),)).fetchone()
         if not user or not verify_password(body.password, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Invalid username or password.")
+        approval_status = user["approval_status"] or "approved"
+        if approval_status == "pending":
+            raise HTTPException(status_code=403, detail="Account pending host approval. Please ask the Camp Organizer to approve your Doctor ID.")
+        if approval_status == "rejected":
+            raise HTTPException(status_code=403, detail="Account access has been rejected or revoked by the Camp Organizer.")
+        dept = user["department"]
+        if user["role"] == "doctor" and not dept and user["station_id"]:
+            st = conn.execute("SELECT department FROM stations WHERE id = ?", (user["station_id"],)).fetchone()
+            if st:
+                dept = st["department"]
         raw = secrets.token_hex(32)
         conn.execute(
             "INSERT INTO auth_sessions (token_hash, user_id, role, station_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -832,6 +1085,8 @@ def login(body: LoginBody) -> dict:
                 "role": user["role"],
                 "displayName": user["display_name"],
                 "stationId": user["station_id"],
+                "department": dept,
+                "approvalStatus": approval_status,
             },
         }
     finally:
@@ -848,6 +1103,90 @@ def logout(authorization: Optional[str] = Header(default=None)) -> dict:
         finally:
             conn.close()
     return {"ok": True}
+
+
+@app.post("/api/doctors/register", status_code=201)
+def register_doctor(body: DoctorRegisterBody) -> dict:
+    clean_username = body.username.strip()
+    if not USERNAME_REGEX.match(clean_username):
+        raise HTTPException(status_code=400, detail="Doctor ID must be 3-32 characters (letters, numbers, _, ., - only).")
+    clean_name = body.displayName.strip()
+    if len(clean_name) < 2:
+        raise HTTPException(status_code=400, detail="Doctor full name is required.")
+
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1", (clean_username,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=409, detail="That Doctor ID / username is already taken.")
+        _, _, stations, _ = load_all(conn)
+        dept_stations = [s for s in stations if s["department"] == body.department]
+        assigned_station_id = dept_stations[0]["id"] if dept_stations else None
+        if body.stationId and body.stationId.strip():
+            match = next((s for s in dept_stations if s["id"] == body.stationId.strip()), None)
+            if not match:
+                raise HTTPException(status_code=400, detail="Selected booth does not belong to the chosen department.")
+            assigned_station_id = match["id"]
+
+        uid = f"u_dr_{uuid.uuid4().hex[:8]}"
+        now = utc_now_iso()
+        conn.execute(
+            """
+            INSERT INTO users (id, username, password_hash, role, display_name, station_id, department, approval_status, created_at)
+            VALUES (?, ?, ?, 'doctor', ?, ?, ?, 'pending', ?)
+            """,
+            (uid, clean_username, hash_password(body.password), clean_name, assigned_station_id, body.department, now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        return {
+            "doctor": row_to_doctor_summary(row),
+            "message": "Doctor account created. Pending host approval before you can sign in.",
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/host/doctors")
+def list_host_doctors(_session: dict = Depends(require_host)) -> dict:
+    conn = get_conn()
+    try:
+        _, _, stations, _ = load_all(conn)
+        return {"doctors": list_doctors_from_conn(conn), "stations": stations}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/host/doctors/{user_id}")
+def update_host_doctor(user_id: str, body: HostDoctorUpdateBody, _session: dict = Depends(require_host)) -> dict:
+    if body.approvalStatus is None and body.stationId is None:
+        raise HTTPException(status_code=400, detail="Provide approvalStatus or stationId to update.")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ? AND role = 'doctor' LIMIT 1", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Doctor account not found.")
+        current = row_to_doctor_summary(row)
+        next_status = body.approvalStatus or current["approvalStatus"]
+        next_station = current["stationId"]
+        if body.stationId is not None:
+            if body.stationId == "":
+                next_station = None
+            else:
+                st = conn.execute("SELECT id, department FROM stations WHERE id = ?", (body.stationId,)).fetchone()
+                if not st or st["department"] != current["department"]:
+                    raise HTTPException(status_code=400, detail=f"Assigned booth must belong to the {current['department'].upper()} department.")
+                next_station = st["id"]
+        conn.execute("UPDATE users SET approval_status = ?, station_id = ? WHERE id = ?", (next_status, next_station, user_id))
+        if next_status != "approved":
+            conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+        elif body.stationId is not None:
+            conn.execute("UPDATE auth_sessions SET station_id = ? WHERE user_id = ?", (next_station, user_id))
+        conn.commit()
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return {"doctor": row_to_doctor_summary(updated)}
+    finally:
+        conn.close()
 
 
 @app.get("/api/public/overview")
@@ -876,6 +1215,7 @@ def host_state(_session: dict = Depends(require_host)) -> dict:
         metrics = [compute_booth_metrics(s, tokens) for s in stations]
         warnings = detect_corridor_warnings(stations, nodes, edges, tokens)
         suggestions = rebalance_waiting_tokens(stations, nodes, edges, tokens)
+        doctors = list_doctors_from_conn(conn)
         logs = [
             {
                 "id": r["id"], "tokenId": r["token_id"], "tokenNumber": r["token_number"],
@@ -887,7 +1227,7 @@ def host_state(_session: dict = Depends(require_host)) -> dict:
         return {
             "nodes": nodes, "edges": edges, "stations": stations, "metrics": metrics,
             "corridorWarnings": warnings, "rebalanceSuggestions": suggestions,
-            "tokens": tokens, "gsmLogs": logs,
+            "tokens": tokens, "gsmLogs": logs, "doctors": doctors,
         }
     finally:
         conn.close()
@@ -897,18 +1237,40 @@ def host_state(_session: dict = Depends(require_host)) -> dict:
 def doctor_queue(station_id: Optional[str] = Query(default=None), session: dict = Depends(require_doctor_or_host)) -> dict:
     conn = get_conn()
     try:
-        _, _, stations, tokens = load_all(conn)
-        target_id = station_id or session.get("stationId") or (stations[0]["id"] if stations else "")
+        _, _, all_stations, tokens = load_all(conn)
+        is_doctor = session["role"] == "doctor"
+        doc_dept = session.get("department")
+        if is_doctor and not doc_dept and session.get("stationId"):
+            doc_dept = next((s["department"] for s in all_stations if s["id"] == session.get("stationId")), None)
+        if is_doctor and not doc_dept:
+            raise HTTPException(status_code=403, detail="Doctor account is not assigned to a medical field.")
+
+        stations = [s for s in all_stations if s["department"] == doc_dept] if is_doctor else all_stations
+        if is_doctor and station_id:
+            req_st = next((s for s in all_stations if s["id"] == station_id), None)
+            if not req_st:
+                raise HTTPException(status_code=404, detail="Selected booth not found.")
+            if req_st["department"] != doc_dept:
+                raise HTTPException(status_code=403, detail=f"Access restricted to {DEPARTMENT_LABELS.get(doc_dept, doc_dept)} patients and booths only.")
+
+        default_id = (session.get("stationId") if session.get("stationId") and any(s["id"] == session.get("stationId") for s in stations) else None) or (stations[0]["id"] if stations else "")
+        target_id = station_id or default_id
         station = next((s for s in stations if s["id"] == target_id), stations[0] if stations else None)
         if not station:
             raise HTTPException(status_code=404, detail="No booths found.")
-        st_tokens = [t for t in tokens if t["assignedStationId"] == station["id"]]
+        st_tokens = [
+            t for t in tokens
+            if t["assignedStationId"] == station["id"] and (not is_doctor or t["currentDepartment"] == doc_dept)
+        ]
+        active_tokens = sorted([t for t in st_tokens if t["status"] == "in_service"], key=lambda x: x["createdAt"])
         return {
+            "doctorDepartment": doc_dept,
             "station": station,
             "stations": stations,
             "metrics": compute_booth_metrics(station, tokens),
             "allStationMetrics": [compute_booth_metrics(s, tokens) for s in stations],
-            "activeToken": next((t for t in st_tokens if t["status"] == "in_service"), None),
+            "activeToken": active_tokens[0] if active_tokens else None,
+            "activeTokens": active_tokens,
             "pagingTokens": sorted([t for t in st_tokens if t["status"] == "paging"], key=lambda x: x["createdAt"]),
             "waitingTokens": sorted([t for t in st_tokens if t["status"] == "waiting"], key=lambda x: x["createdAt"]),
             "completedRecent": [t for t in tokens if station["department"] in t["completedStations"]][-8:][::-1],
@@ -1014,7 +1376,7 @@ def create_tokens(body: CreateTokensBody, host_session: Optional[dict] = Depends
 
 
 @app.post("/api/tokens/{token_id}/advance")
-def advance_token(token_id: str, body: AdvanceBody, _session: dict = Depends(require_doctor_or_host)) -> dict:
+def advance_token(token_id: str, body: AdvanceBody, session: dict = Depends(require_doctor_or_host)) -> dict:
     conn = get_conn()
     try:
         row = conn.execute("SELECT * FROM tokens WHERE id = ? OR UPPER(token_number) = UPPER(?) LIMIT 1", (token_id, token_id)).fetchone()
@@ -1022,6 +1384,12 @@ def advance_token(token_id: str, body: AdvanceBody, _session: dict = Depends(req
             raise HTTPException(status_code=404, detail="Token not found.")
         tok = row_to_token(row)
         nodes, edges, stations, tokens = load_all(conn)
+        if session["role"] == "doctor":
+            doc_dept = session.get("department") or next(
+                (s["department"] for s in stations if s["id"] == session.get("stationId")), None
+            )
+            if not doc_dept or tok["currentDepartment"] != doc_dept:
+                raise HTTPException(status_code=403, detail="Access denied: patient does not belong to your registered department.")
         now = utc_now_iso()
 
         if body.action == "page":
@@ -1029,15 +1397,30 @@ def advance_token(token_id: str, body: AdvanceBody, _session: dict = Depends(req
             conn.execute("INSERT INTO gsm_logs (id, token_id, token_number, phone, rings, channel, lang, message, created_at) VALUES (?, ?, ?, ?, 2, 'USB-GSM + PA', ?, ?, ?)",
                          (f"log_{uuid.uuid4().hex[:8]}", tok["id"], tok["tokenNumber"], tok["phone"] or "Offline Slip / PA", tok["preferredLang"], f"2-ring call-to-booth alert: {tok['tokenNumber']}", now))
             conn.commit()
-            return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": None, "rebalanceMoves": []}
+            return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": None, "rebalanceMoves": [], "emaUpdate": None}
 
         if body.action == "start":
-            conn.execute("UPDATE tokens SET status = 'in_service', auto_notified_next = 0, updated_at = ? WHERE id = ?", (now, tok["id"]))
+            conn.execute("UPDATE tokens SET status = 'in_service', started_at = ?, auto_notified_next = 0, updated_at = ? WHERE id = ?", (now, now, tok["id"]))
             conn.commit()
-            return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": None, "rebalanceMoves": []}
+            return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": None, "rebalanceMoves": [], "emaUpdate": None}
 
         prev_st_id = tok["assignedStationId"]
         prev_st = next((s for s in stations if s["id"] == prev_st_id), None)
+        ema_update = None
+        if prev_st and tok.get("startedAt"):
+            ema = calculate_ema_service_sec(prev_st["avgServiceSec"], tok.get("startedAt"), now, 0.25)
+            if ema["updated"] and ema["actualSec"] is not None:
+                conn.execute("UPDATE stations SET avg_service_sec = ? WHERE id = ?", (ema["newAvgSec"], prev_st["id"]))
+                ema_update = {
+                    "stationId": prev_st["id"],
+                    "stationName": prev_st["name"],
+                    "previousAvgServiceSec": prev_st["avgServiceSec"],
+                    "newAvgServiceSec": ema["newAvgSec"],
+                    "actualServiceSec": ema["actualSec"],
+                }
+                _, _, stations, _ = load_all(conn)
+                prev_st = next((s for s in stations if s["id"] == prev_st_id), prev_st)
+
         comp = list(dict.fromkeys(tok["completedStations"] + ([tok["currentDepartment"]] if tok["currentDepartment"] else [])))
         rem = [d for d in tok["requiredStations"] if d not in comp]
         from_node = prev_st["nodeId"] if prev_st else tok["lastCheckpointNodeId"]
@@ -1046,12 +1429,12 @@ def advance_token(token_id: str, body: AdvanceBody, _session: dict = Depends(req
             next_dept = rem[0]
             choice = choose_best_station(next_dept, from_node, stations, nodes, edges, tokens)
             conn.execute(
-                "UPDATE tokens SET completed_stations_json = ?, current_department = ?, assigned_station_id = ?, status = 'waiting', last_checkpoint_node_id = ?, auto_notified_next = 1, next_alert_seq = next_alert_seq + 1, updated_at = ? WHERE id = ?",
+                "UPDATE tokens SET completed_stations_json = ?, current_department = ?, assigned_station_id = ?, status = 'waiting', last_checkpoint_node_id = ?, started_at = NULL, auto_notified_next = 1, next_alert_seq = next_alert_seq + 1, updated_at = ? WHERE id = ?",
                 (json.dumps(comp), next_dept, choice["station"]["id"] if choice else None, from_node, now, tok["id"]),
             )
         else:
             conn.execute(
-                "UPDATE tokens SET completed_stations_json = ?, current_department = NULL, assigned_station_id = NULL, status = 'completed', last_checkpoint_node_id = ?, auto_notified_next = 1, next_alert_seq = next_alert_seq + 1, updated_at = ? WHERE id = ?",
+                "UPDATE tokens SET completed_stations_json = ?, current_department = NULL, assigned_station_id = NULL, status = 'completed', last_checkpoint_node_id = ?, started_at = NULL, auto_notified_next = 1, next_alert_seq = next_alert_seq + 1, updated_at = ? WHERE id = ?",
                 (json.dumps(comp), from_node, now, tok["id"]),
             )
 
@@ -1067,14 +1450,14 @@ def advance_token(token_id: str, body: AdvanceBody, _session: dict = Depends(req
                                  (f"log_{uuid.uuid4().hex[:8]}", nxt["id"], nxt["tokenNumber"], nxt["phone"] or "Offline Slip / PA", nxt["preferredLang"], f"Auto-alerted next patient {nxt['tokenNumber']} ({nxt['patientName']})", now))
                     promoted = row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (nxt["id"],)).fetchone())
 
-        _, _, _, post_tokens = load_all(conn)
-        moves = rebalance_waiting_tokens(stations, nodes, edges, post_tokens)
+        _, _, post_stations, post_tokens = load_all(conn)
+        moves = rebalance_waiting_tokens(post_stations, nodes, edges, post_tokens)
         for mv in moves:
             for tid in mv["tokenIds"]:
                 conn.execute("UPDATE tokens SET assigned_station_id = ?, updated_at = ? WHERE id = ?", (mv["toStationId"], now, tid))
 
         conn.commit()
-        return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": promoted, "rebalanceMoves": moves}
+        return {"token": row_to_token(conn.execute("SELECT * FROM tokens WHERE id = ?", (tok["id"],)).fetchone()), "promotedNextToken": promoted, "rebalanceMoves": moves, "emaUpdate": ema_update}
     finally:
         conn.close()
 
@@ -1152,6 +1535,11 @@ def serve_shared() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "shared.js")
 
 
+@app.get("/qrcode.js")
+def serve_qrcode() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "qrcode.js")
+
+
 @app.get("/")
 @app.get("/index.html")
 def serve_index() -> FileResponse:
@@ -1170,6 +1558,7 @@ def serve_doctor() -> FileResponse:
     return FileResponse(FRONTEND_DIR / "doctor.html")
 
 
+@app.get("/p")
 @app.get("/patient")
 @app.get("/patient.html")
 def serve_patient() -> FileResponse:

@@ -93,13 +93,16 @@
         <article class="card" style="display: flex; flex-direction: column; justify-content: space-between; gap: 14px;">
           <div>
             <h2 class="card-title">Patient Smartphone &amp; Token</h2>
-            <p class="section-subtitle">No login · 7-Field Live Status &amp; Hindi/Kannada Voice</p>
+            <p class="section-subtitle">Separate QR Portal · 7-Field Live Status &amp; Hindi/Kannada Voice</p>
             <p style="margin: 12px 0 0; font-size: 14px; color: var(--ink-muted);">
-              Shows token number, queue rank, wait minutes, department, status, next station, animated A* map directions, offline localStorage cache, and automatic Hindi/Kannada speech alerts.
+              Scan the Patient Portal QR to go straight to self-registration, queue rank, wait minutes, animated A* map directions, and Hindi/Kannada voice alerts.
             </p>
           </div>
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
-            <span class="mono" style="font-size: 12.5px; color: var(--ink-quiet);">Self Check-In &amp; Lookup</span>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div id="index-patient-qr" style="border: 1px solid var(--border); padding: 3px; border-radius: 6px; background: #fff;"></div>
+              <span class="mono" style="font-size: 12px; color: var(--ink-quiet);">Scan for /patient.html</span>
+            </div>
             <a href="/patient.html" class="btn btn-outline btn-sm">Open Patient Portal</a>
           </div>
         </article>
@@ -134,6 +137,7 @@
       </section>
     </main>
 
+    <script src="/qrcode.js"></script>
     <script src="/shared.js"></script>
     <script>
       (function () {
@@ -143,6 +147,11 @@
         var summaryEl = UI.qs('#camp-summary-line');
         var alertSlot = UI.qs('#corridor-alert-slot');
         var tbody = UI.qs('#overview-stations-body');
+        var indexQrBox = UI.qs('#index-patient-qr');
+
+        if (indexQrBox) {
+          indexQrBox.appendChild(UI.renderOfflineQrSvg(window.location.origin + '/patient.html', 64));
+        }
 
         form.addEventListener('submit', function (e) {
           e.preventDefault();

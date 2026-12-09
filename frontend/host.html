@@ -83,6 +83,7 @@
                 <select id="reg-lang" class="select">
                   <option value="kn-IN">Kannada (kn-IN)</option>
                   <option value="hi-IN">Hindi (hi-IN)</option>
+                  <option value="en-IN">English (en-IN)</option>
                 </select>
               </div>
 
@@ -107,6 +108,34 @@
               <button id="print-slip-btn" type="button" class="btn btn-outline btn-sm">Print Slip</button>
             </div>
             <div id="issued-slip-content"></div>
+          </section>
+
+          <!-- Direct Patient Portal QR Code Poster (Walk-In & Checkpoint Scans) -->
+          <section id="host-portal-qr-card" class="card">
+            <div class="card-header no-print">
+              <div>
+                <h2 class="card-title">Patient Portal QR Code</h2>
+                <p class="section-subtitle">Patients scan this QR to open the separate Patient Portal directly</p>
+              </div>
+            </div>
+            <div class="field no-print">
+              <label for="portal-qr-target">QR Scan Destination</label>
+              <select id="portal-qr-target" class="select">
+                <option value="">Walk-In Patient Portal (/patient.html)</option>
+              </select>
+            </div>
+            <div class="slip-box" style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px;">
+              <div style="font-size: 11px; font-weight: 700; color: var(--ink-muted);" id="portal-qr-heading">
+                SCAN FOR CAMPQUEUE PATIENT PORTAL
+              </div>
+              <div id="portal-qr-preview" style="border: 1px solid var(--border); padding: 6px; border-radius: 8px; background: #fff;"></div>
+              <div id="portal-qr-url" class="mono" style="font-size: 11.5px; color: var(--ink-muted); overflow-wrap: anywhere; max-width: 100%;"></div>
+            </div>
+            <div class="no-print" style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;">
+              <a id="portal-qr-open-link" href="/patient.html" target="_blank" class="btn btn-primary btn-sm">Open Patient Portal</a>
+              <button id="portal-qr-copy-btn" type="button" class="btn btn-outline btn-sm">Copy QR Link</button>
+              <button id="portal-qr-print-btn" type="button" class="btn btn-outline btn-sm">Print Poster</button>
+            </div>
           </section>
         </div>
 
@@ -139,52 +168,31 @@
             </div>
           </section>
 
-          <section class="card">
+          <!-- Doctor Accounts & Host-Only Approval Console -->
+          <section id="host-doctors-card" class="card">
             <div class="card-header" style="flex-wrap: wrap;">
               <div>
-                <h2 class="card-title">Active Patient Tokens</h2>
-                <p class="section-subtitle">Live queue across all booths (polls every 3s)</p>
+                <h2 class="card-title">Doctor Accounts &amp; Approvals</h2>
+                <p class="section-subtitle">Only Host-approved doctors can sign in; each sees only patients in their registered field</p>
               </div>
-              <input id="token-search-input" type="search" class="input" placeholder="Search token or name..." style="max-width: 240px; min-height: 36px;" />
+              <span id="doc-pending-badge" class="status-text-green" style="font-size: 13px;">0 Pending</span>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Token</th>
-                    <th>Patient</th>
-                    <th>Buddy</th>
-                    <th>Booth</th>
-                    <th>Status</th>
-                    <th>Lang</th>
-                    <th>Digital Link</th>
-                  </tr>
-                </thead>
-                <tbody id="host-tokens-body"></tbody>
-              </table>
-            </div>
-          </section>
 
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title">Offline USB GSM &amp; Regional PA Logs</h2>
-                <p class="section-subtitle">1-ring registration / next-stop alerts &amp; 2-ring call-to-booth triggers</p>
-              </div>
-            </div>
+            <div id="host-doctors-banner" class="banner hidden" role="status"></div>
+
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Time</th>
-                    <th>Token</th>
-                    <th>Channel</th>
-                    <th>Rings</th>
-                    <th>Lang</th>
-                    <th>Message</th>
+                    <th>Doctor ID</th>
+                    <th>Name</th>
+                    <th>Medical Field</th>
+                    <th>Assigned Booth</th>
+                    <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
-                <tbody id="host-gsm-body"></tbody>
+                <tbody id="host-doctors-body"></tbody>
               </table>
             </div>
           </section>
@@ -192,6 +200,7 @@
       </div>
     </main>
 
+    <script src="/qrcode.js"></script>
     <script src="/shared.js"></script>
     <script>
       (function () {
@@ -211,20 +220,37 @@
         var issuedSlipCard = UI.qs('#issued-slip-card');
         var issuedSlipContent = UI.qs('#issued-slip-content');
         var printSlipBtn = UI.qs('#print-slip-btn');
+        var portalQrTarget = UI.qs('#portal-qr-target');
+        var portalQrHeading = UI.qs('#portal-qr-heading');
+        var portalQrPreview = UI.qs('#portal-qr-preview');
+        var portalQrUrl = UI.qs('#portal-qr-url');
+        var portalQrOpenLink = UI.qs('#portal-qr-open-link');
+        var portalQrCopyBtn = UI.qs('#portal-qr-copy-btn');
+        var portalQrPrintBtn = UI.qs('#portal-qr-print-btn');
 
         var warningsBox = UI.qs('#host-corridor-warnings');
         var mapSvg = UI.qs('#host-map-svg');
         var rebalanceSummary = UI.qs('#rebalance-summary');
         var runRebalanceBtn = UI.qs('#run-rebalance-btn');
-        var tokenSearchInput = UI.qs('#token-search-input');
-        var tokensBody = UI.qs('#host-tokens-body');
-        var gsmBody = UI.qs('#host-gsm-body');
+        var docPendingBadge = UI.qs('#doc-pending-badge');
+        var hostDoctorsBanner = UI.qs('#host-doctors-banner');
+        var hostDoctorsBody = UI.qs('#host-doctors-body');
+
+        var DEPT_LABELS = {
+          vitals: 'Vitals & Screening',
+          lab: 'Blood & Diagnostic Lab',
+          eye: 'Eye & Vision',
+          general: 'General Medicine',
+          pharmacy: 'Pharmacy',
+        };
 
         var currentState = null;
         var pollTimer = null;
         var memberCount = 1;
         var draggingNode = null;
         var dragPos = null;
+        var isUpdatingDoctor = false;
+        var lastDoctorsSig = '';
 
         function setAuthMode(session) {
           if (session && session.token && session.user && session.user.role === 'host') {
@@ -395,9 +421,9 @@
           UI.clear(issuedSlipContent);
 
           result.patientViews.forEach(function (pv, idx) {
-            var digitalPath = '/patient.html?token=' + encodeURIComponent(pv.tokenId);
+            var digitalPath = '/patient.html?token=' + encodeURIComponent(pv.tokenNumber);
             var fullUrl = window.location.origin + digitalPath;
-            var qrSvg = UI.renderOfflineQrSvg(fullUrl, 96);
+            var qrSvg = UI.renderOfflineQrSvg(fullUrl, 108);
             var shapeBadge = UI.renderZoneShapeSvg(pv.floorZoneShape, pv.floorZoneColor, 20);
 
             var slip = UI.el('div', {
@@ -670,66 +696,239 @@
             });
         });
 
-        tokenSearchInput.addEventListener('input', function () {
-          if (currentState) renderTokensTable(currentState);
+        function renderPortalQrPoster() {
+          var cpId = portalQrTarget.value || '';
+          var path = cpId ? '/patient.html?cp=' + encodeURIComponent(cpId) : '/patient.html';
+          var fullUrl = window.location.origin + path;
+          var selectedOpt = portalQrTarget.options[portalQrTarget.selectedIndex];
+          var heading = cpId && selectedOpt
+            ? 'SCAN CHECKPOINT QR — ' + selectedOpt.textContent.toUpperCase()
+            : 'SCAN FOR CAMPQUEUE PATIENT PORTAL';
+
+          UI.setText(portalQrHeading, heading);
+          UI.clear(portalQrPreview);
+          portalQrPreview.appendChild(UI.renderOfflineQrSvg(fullUrl, 152));
+          UI.setText(portalQrUrl, fullUrl);
+          portalQrOpenLink.setAttribute('href', path);
+        }
+
+        portalQrTarget.addEventListener('change', renderPortalQrPoster);
+        portalQrPrintBtn.addEventListener('click', function () {
+          window.print();
         });
+        portalQrCopyBtn.addEventListener('click', function () {
+          var url = portalQrUrl.textContent || (window.location.origin + '/patient.html');
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function () {
+              UI.setText(portalQrCopyBtn, 'Copied!');
+              setTimeout(function () { UI.setText(portalQrCopyBtn, 'Copy QR Link'); }, 1800);
+            }).catch(function () {});
+          }
+        });
+        renderPortalQrPoster();
 
-        function renderTokensTable(state) {
-          var stationById = {};
-          state.stations.forEach(function (s) {
-            stationById[s.id] = s;
-          });
-          var query = (tokenSearchInput.value || '').trim().toLowerCase();
-          var filtered = state.tokens.filter(function (t) {
-            if (!query) return true;
-            return (
-              t.tokenNumber.toLowerCase().indexOf(query) !== -1 ||
-              t.patientName.toLowerCase().indexOf(query) !== -1 ||
-              (t.buddyGroupId && t.buddyGroupId.toLowerCase().indexOf(query) !== -1)
-            );
+        function showDoctorFeedback(msg, isError) {
+          hostDoctorsBanner.className = isError ? 'banner banner-red' : 'banner banner-green';
+          UI.setText(hostDoctorsBanner, msg);
+        }
+
+        function updateDoctorAccount(userId, payload, actionMsg) {
+          if (isUpdatingDoctor) return;
+          isUpdatingDoctor = true;
+          hostDoctorsBanner.className = 'banner hidden';
+          UI.qsa('.host-doc-ctrl', hostDoctorsBody).forEach(function (node) {
+            node.disabled = true;
           });
 
-          UI.clear(tokensBody);
-          if (filtered.length === 0) {
-            tokensBody.appendChild(
-              UI.el('tr', null, UI.el('td', { colspan: 7, style: 'color: var(--ink-muted);', text: 'No matching tokens.' }))
+          UI.apiFetch('/api/host/doctors/' + encodeURIComponent(userId), {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          }, 'host')
+            .then(function (res) {
+              lastDoctorsSig = '';
+              showDoctorFeedback(
+                actionMsg || ('Updated ' + res.doctor.username + ' (' + res.doctor.approvalStatus + ').'),
+                false
+              );
+              fetchState();
+            })
+            .catch(function (err) {
+              showDoctorFeedback(err.message || 'Unable to update doctor account.', true);
+            })
+            .finally(function () {
+              isUpdatingDoctor = false;
+              UI.qsa('.host-doc-ctrl', hostDoctorsBody).forEach(function (node) {
+                node.disabled = false;
+              });
+            });
+        }
+
+        function renderDoctors(state) {
+          var doctors = Array.isArray(state.doctors) ? state.doctors : [];
+          var stations = Array.isArray(state.stations) ? state.stations : [];
+          var pendingCount = doctors.filter(function (d) { return d.approvalStatus === 'pending'; }).length;
+
+          UI.setText(docPendingBadge, pendingCount + ' Pending Approval' + (pendingCount === 1 ? '' : 's'));
+          docPendingBadge.className = pendingCount > 0 ? 'status-text-amber' : 'status-text-green';
+
+          var sig = JSON.stringify({
+            doctors: doctors.map(function (d) { return [d.id, d.approvalStatus, d.stationId, d.department]; }),
+            stations: stations.map(function (s) { return [s.id, s.department]; }),
+          });
+          if (sig === lastDoctorsSig) return;
+          if (hostDoctorsBody.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
+            return;
+          }
+          lastDoctorsSig = sig;
+
+          UI.clear(hostDoctorsBody);
+          if (doctors.length === 0) {
+            hostDoctorsBody.appendChild(
+              UI.el('tr', null, UI.el('td', { colspan: 6, style: 'color: var(--ink-muted);', text: 'No doctor accounts registered yet.' }))
             );
             return;
           }
 
-          filtered.forEach(function (t) {
-            var st = t.assignedStationId ? stationById[t.assignedStationId] : null;
-            var statusCls =
-              t.status === 'paging'
-                ? 'status-text-amber'
-                : t.status === 'in_service'
-                ? 'status-text-blue'
-                : t.status === 'completed'
-                ? 'status-text-green'
-                : '';
+          doctors.forEach(function (doc) {
+            var deptStations = stations.filter(function (s) { return s.department === doc.department; });
+            var boothSelect = UI.el('select', {
+              className: 'select host-doc-ctrl',
+              'aria-label': 'Assigned booth for ' + doc.username,
+              style: 'min-height: 36px; min-width: 170px; padding: 6px 8px; font-size: 13px;',
+              disabled: isUpdatingDoctor,
+              onChange: function (ev) {
+                var val = ev.target.value || null;
+                updateDoctorAccount(doc.id, { stationId: val }, 'Assigned ' + doc.username + ' to selected booth.');
+              },
+            });
 
-            var tr = UI.el('tr', null, [
-              UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: t.tokenNumber }),
-              UI.el('td', { text: t.patientName }),
-              UI.el('td', { className: 'mono', style: 'font-size: 12px;', text: t.buddyGroupId || 'Single' }),
-              UI.el('td', { text: st ? st.name : 'Finished' }),
-              UI.el('td', { className: statusCls, text: t.status.replace('_', ' ') }),
-              UI.el('td', { className: 'mono', text: t.preferredLang }),
-              UI.el('td', null, [
-                UI.el('a', {
-                  href: '/patient.html?token=' + encodeURIComponent(t.id),
-                  target: '_blank',
-                  className: 'btn btn-outline btn-sm',
-                  text: 'Patient View',
-                }),
-              ]),
-            ]);
-            tokensBody.appendChild(tr);
+            if (deptStations.length === 0) {
+              boothSelect.appendChild(UI.el('option', { value: '', text: 'No booth in field' }));
+            } else {
+              deptStations.forEach(function (st) {
+                boothSelect.appendChild(
+                  UI.el('option', {
+                    value: st.id,
+                    text: st.name,
+                    selected: doc.stationId === st.id,
+                  })
+                );
+              });
+            }
+
+            var statusClass = 'status-text-green';
+            var statusLabel = 'Approved';
+            if (doc.approvalStatus === 'pending') {
+              statusClass = 'status-text-amber';
+              statusLabel = 'Pending';
+            } else if (doc.approvalStatus === 'rejected') {
+              statusClass = 'status-text-red';
+              statusLabel = 'Rejected';
+            }
+
+            var actionButtons = [];
+            if (doc.approvalStatus === 'pending') {
+              actionButtons.push(
+                UI.el('button', {
+                  type: 'button',
+                  className: 'btn btn-green btn-sm host-doc-ctrl',
+                  disabled: isUpdatingDoctor,
+                  text: 'Approve',
+                  onClick: function () {
+                    updateDoctorAccount(
+                      doc.id,
+                      { approvalStatus: 'approved', stationId: boothSelect.value || doc.stationId },
+                      'Approved Doctor ID ' + doc.username + ' for ' + (DEPT_LABELS[doc.department] || doc.department) + '.'
+                    );
+                  },
+                })
+              );
+              actionButtons.push(
+                UI.el('button', {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm host-doc-ctrl',
+                  disabled: isUpdatingDoctor,
+                  text: 'Reject',
+                  onClick: function () {
+                    updateDoctorAccount(
+                      doc.id,
+                      { approvalStatus: 'rejected' },
+                      'Rejected Doctor ID ' + doc.username + '.'
+                    );
+                  },
+                })
+              );
+            } else if (doc.approvalStatus === 'approved') {
+              actionButtons.push(
+                UI.el('button', {
+                  type: 'button',
+                  className: 'btn btn-outline btn-sm host-doc-ctrl',
+                  disabled: isUpdatingDoctor,
+                  text: 'Revoke',
+                  onClick: function () {
+                    updateDoctorAccount(
+                      doc.id,
+                      { approvalStatus: 'rejected' },
+                      'Revoked access for Doctor ID ' + doc.username + '.'
+                    );
+                  },
+                })
+              );
+            } else {
+              actionButtons.push(
+                UI.el('button', {
+                  type: 'button',
+                  className: 'btn btn-green btn-sm host-doc-ctrl',
+                  disabled: isUpdatingDoctor,
+                  text: 'Approve',
+                  onClick: function () {
+                    updateDoctorAccount(
+                      doc.id,
+                      { approvalStatus: 'approved', stationId: boothSelect.value || doc.stationId },
+                      'Re-approved Doctor ID ' + doc.username + '.'
+                    );
+                  },
+                })
+              );
+            }
+
+            hostDoctorsBody.appendChild(
+              UI.el('tr', { 'data-doctor-id': doc.id, 'data-doctor-username': doc.username }, [
+                UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: doc.username }),
+                UI.el('td', { text: doc.displayName }),
+                UI.el('td', { text: DEPT_LABELS[doc.department] || doc.department }),
+                UI.el('td', null, [boothSelect]),
+                UI.el('td', { className: statusClass, text: statusLabel }),
+                UI.el('td', null, [
+                  UI.el('div', { style: 'display: flex; gap: 6px; flex-wrap: wrap;' }, actionButtons),
+                ]),
+              ])
+            );
           });
         }
 
         function renderState(state) {
           currentState = state;
+
+          // Sync QR Poster checkpoint options without resetting user's selection
+          var currentTargetVal = portalQrTarget.value || '';
+          var cpNodes = (state.nodes || []).filter(function (n) {
+            return n.nodeType === 'entry' || n.nodeType === 'checkpoint';
+          });
+          var existingCpVals = Array.prototype.map.call(portalQrTarget.options, function (o) { return o.value; });
+          var expectedCpVals = [''].concat(cpNodes.map(function (n) { return n.id; }));
+          var cpChanged =
+            existingCpVals.length !== expectedCpVals.length ||
+            existingCpVals.some(function (v, idx) { return v !== expectedCpVals[idx]; });
+          if (cpChanged) {
+            UI.clear(portalQrTarget);
+            portalQrTarget.appendChild(UI.el('option', { value: '', text: 'Walk-In Patient Portal (/patient.html)' }));
+            cpNodes.forEach(function (n) {
+              portalQrTarget.appendChild(UI.el('option', { value: n.id, text: 'Checkpoint: ' + n.label + ' (?cp=' + n.id + ')' }));
+            });
+            portalQrTarget.value = expectedCpVals.indexOf(currentTargetVal) !== -1 ? currentTargetVal : '';
+            renderPortalQrPoster();
+          }
 
           UI.clear(warningsBox);
           if (state.corridorWarnings && state.corridorWarnings.length > 0) {
@@ -742,6 +941,8 @@
             renderMap(state);
           }
 
+          renderDoctors(state);
+
           if (state.rebalanceSuggestions && state.rebalanceSuggestions.length > 0) {
             var details = state.rebalanceSuggestions
               .map(function (m) {
@@ -751,28 +952,6 @@
             UI.setText(rebalanceSummary, 'Load Balance Ready: ' + details);
           } else {
             UI.setText(rebalanceSummary, 'Booth loads balanced (no alternate booth saves >= 3 min).');
-          }
-
-          renderTokensTable(state);
-
-          UI.clear(gsmBody);
-          if (!state.gsmLogs || state.gsmLogs.length === 0) {
-            gsmBody.appendChild(
-              UI.el('tr', null, UI.el('td', { colspan: 6, style: 'color: var(--ink-muted);', text: 'No GSM or PA logs yet.' }))
-            );
-          } else {
-            state.gsmLogs.forEach(function (log) {
-              gsmBody.appendChild(
-                UI.el('tr', null, [
-                  UI.el('td', { className: 'mono', style: 'white-space: nowrap;', text: UI.formatTime(log.createdAt) }),
-                  UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: log.tokenNumber }),
-                  UI.el('td', { text: log.channel }),
-                  UI.el('td', { className: 'mono', text: log.rings + '-ring' }),
-                  UI.el('td', { className: 'mono', text: log.lang }),
-                  UI.el('td', { text: log.message }),
-                ])
-              );
-            });
           }
         }
 

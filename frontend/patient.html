@@ -8,22 +8,30 @@
   </head>
   <body>
     <header class="topbar">
-      <div class="topbar-inner">
-        <a href="/index.html" class="brand-mark">CampQueue</a>
-        <nav class="topbar-nav" aria-label="Role Portals">
-          <a href="/index.html" class="nav-link">Portal Switcher</a>
-          <a href="/patient.html" class="nav-link active">Patient Tracker</a>
-          <a href="/doctor.html" class="nav-link">Doctor Booth</a>
-          <a href="/host.html" class="nav-link">Host Command</a>
-        </nav>
+      <div class="topbar-inner" style="gap: 12px;">
+        <div style="display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap;">
+          <a href="/patient.html" class="brand-mark">CampQueue</a>
+          <span style="font-size: 13px; font-weight: 600; color: var(--accent-ink); white-space: nowrap;">Patient Portal</span>
+        </div>
         <div class="topbar-action">
-          <button id="switch-token-btn" type="button" class="btn btn-outline btn-sm hidden">Change Token</button>
+          <button id="switch-token-btn" type="button" class="btn btn-outline btn-sm hidden">Change / New Token</button>
         </div>
       </div>
     </header>
 
     <!-- Self Check-In & Token Lookup Screen -->
     <main id="patient-lookup-view" class="container-narrow">
+      <div id="resume-token-banner" class="banner banner-green hidden" role="status" style="margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div id="resume-token-text" style="font-weight: 600;"></div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button id="resume-token-btn" type="button" class="btn btn-green btn-sm">Resume Live Tracker</button>
+            <button id="dismiss-resume-btn" type="button" class="btn btn-outline btn-sm">Dismiss</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="checkpoint-scan-banner" class="banner banner-amber hidden" role="status" style="margin-bottom: 16px;"></div>
       <div class="grid-2" style="align-items: start;">
         <!-- Generate New Token Card -->
         <section class="card">
@@ -54,6 +62,7 @@
               <select id="gen-lang" class="select">
                 <option value="kn-IN">Kannada (kn-IN)</option>
                 <option value="hi-IN">Hindi (hi-IN)</option>
+                <option value="en-IN">English (en-IN)</option>
               </select>
             </div>
 
@@ -110,6 +119,7 @@
             <div class="segmented" role="group" aria-label="Voice Language Toggle">
               <button id="lang-kn-btn" type="button" data-lang="kn-IN">ಕನ್ನಡ (kn-IN)</button>
               <button id="lang-hi-btn" type="button" data-lang="hi-IN">हिन्दी (hi-IN)</button>
+              <button id="lang-en-btn" type="button" data-lang="en-IN">English (en-IN)</button>
             </div>
           </div>
 
@@ -147,6 +157,7 @@
             <div class="kpi-cell">
               <div class="kpi-label">3. Estimated Waiting Time</div>
               <div id="p-wait-time" class="kpi-value tabular">4 min</div>
+              <div id="p-total-eta" style="font-size: 11.5px; color: var(--ink-muted); margin-top: 2px;"></div>
             </div>
             <div class="kpi-cell">
               <div class="kpi-label">4. Assigned Department</div>
@@ -174,24 +185,56 @@
             <div class="kpi-label">Regional Voice Announcement Text</div>
             <p id="p-speech-preview" style="margin: 4px 0 0; font-size: 14px; font-weight: 500; color: var(--ink);"></p>
           </div>
+
+          <hr class="divider" />
+
+          <!-- Share / Scan Token QR Code -->
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <div id="p-token-qr-box" style="border: 1px solid var(--border); padding: 4px; border-radius: 8px; background: #fff; flex-shrink: 0;"></div>
+            <div style="min-width: 0;">
+              <div class="kpi-label">Direct Patient Token QR</div>
+              <div style="font-size: 13px; color: var(--ink-muted); margin-bottom: 4px;">
+                Scan this QR on another phone to open this live queue view directly.
+              </div>
+              <div id="p-token-qr-url" class="mono" style="font-size: 11.5px; color: var(--ink-quiet); overflow-wrap: anywhere;"></div>
+            </div>
+          </div>
         </section>
 
-        <!-- Right Column: Field 7 Navigation Directions & Interactive "You Are Here" Map -->
+        <!-- Right Column: Field 7 Navigation Directions & Picture-First "You Are Here" Map -->
         <section class="card">
           <div class="card-header" style="flex-wrap: wrap;">
             <div>
-              <h2 class="card-title">7. Navigation Directions (You Are Here)</h2>
+              <h2 class="card-title">7. Easy Picture Directions (You Are Here)</h2>
               <p id="p-nav-summary" class="section-subtitle"></p>
             </div>
+            <button id="speak-directions-btn" type="button" class="btn btn-primary btn-sm">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <span>Hear Directions</span>
+            </button>
           </div>
 
-          <div class="map-box" style="margin-bottom: 14px;">
-            <svg id="patient-map-svg" class="map-svg" viewBox="0 0 900 500" role="img" aria-label="Patient Wayfinding Map"></svg>
+          <!-- 3-Step Visual Picture Guide (Understandable without reading) -->
+          <div id="p-visual-route-strip" class="visual-route-strip" aria-label="Visual 3-step walking guide"></div>
+
+          <div class="map-box" style="margin-bottom: 12px;">
+            <svg id="patient-map-svg" class="map-svg" viewBox="0 -10 900 555" role="img" aria-label="Picture-first Patient Wayfinding Map"></svg>
+          </div>
+
+          <div id="p-map-tap-callout" class="banner banner-blue hidden" role="status" style="margin-bottom: 12px;"></div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--ink-muted); margin-bottom: 12px; padding: 0 2px;">
+            <span>Tap any tent picture on the map to hear its name</span>
+            <span id="p-map-legend-inline" style="font-weight: 600; color: var(--ink);"></span>
           </div>
 
           <div style="display: grid; grid-template-columns: 1fr; gap: 10px;">
             <div style="padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle);">
-              <div class="kpi-label">Landmark Cues &amp; Floor Tape</div>
+              <div class="kpi-label">Floor Tape &amp; Landmark Guide</div>
               <div id="p-landmarks" style="font-size: 14px; font-weight: 600;"></div>
             </div>
 
@@ -207,12 +250,18 @@
       </div>
     </main>
 
+    <script src="/qrcode.js"></script>
     <script src="/shared.js"></script>
     <script>
       (function () {
         var UI = window.CampUI;
         var lookupView = UI.qs('#patient-lookup-view');
         var dashView = UI.qs('#patient-dashboard-view');
+        var resumeBanner = UI.qs('#resume-token-banner');
+        var resumeText = UI.qs('#resume-token-text');
+        var resumeBtn = UI.qs('#resume-token-btn');
+        var dismissResumeBtn = UI.qs('#dismiss-resume-btn');
+        var cpScanBanner = UI.qs('#checkpoint-scan-banner');
         var genForm = UI.qs('#generate-token-form');
         var genNameInput = UI.qs('#gen-patient-name');
         var genLangSelect = UI.qs('#gen-lang');
@@ -232,6 +281,7 @@
 
         var langKnBtn = UI.qs('#lang-kn-btn');
         var langHiBtn = UI.qs('#lang-hi-btn');
+        var langEnBtn = UI.qs('#lang-en-btn');
         var autoSpeakToggle = UI.qs('#auto-speak-toggle');
         var speakStatusBtn = UI.qs('#speak-status-btn');
         var voiceFeedbackLine = UI.qs('#voice-feedback-line');
@@ -242,23 +292,52 @@
         var pZoneBadge = UI.qs('#p-zone-badge');
         var pQueuePos = UI.qs('#p-queue-pos');
         var pWaitTime = UI.qs('#p-wait-time');
+        var pTotalEta = UI.qs('#p-total-eta');
         var pDepartment = UI.qs('#p-department');
         var pStatus = UI.qs('#p-status');
         var pNextStation = UI.qs('#p-next-station');
         var pRemainingList = UI.qs('#p-remaining-list');
         var pSpeechPreview = UI.qs('#p-speech-preview');
+        var pTokenQrBox = UI.qs('#p-token-qr-box');
+        var pTokenQrUrl = UI.qs('#p-token-qr-url');
         var pNavSummary = UI.qs('#p-nav-summary');
         var pLandmarks = UI.qs('#p-landmarks');
+        var pVisualStrip = UI.qs('#p-visual-route-strip');
+        var pMapTapCallout = UI.qs('#p-map-tap-callout');
+        var pMapLegendInline = UI.qs('#p-map-legend-inline');
+        var speakDirectionsBtn = UI.qs('#speak-directions-btn');
         var patientMapSvg = UI.qs('#patient-map-svg');
         var cpScanSelect = UI.qs('#cp-scan-select');
         var cpScanBtn = UI.qs('#cp-scan-btn');
 
+        var ACTIVE_TOKEN_KEY = 'campqueue_active_token';
         var activeIdentifier = null;
         var activeLang = null;
         var lastSeenAlertSeq = null;
         var lastSeenStatus = null;
         var lastPayload = null;
         var pollTimer = null;
+        var pendingCheckpointId = null;
+
+        function saveActiveToken(tokenNum) {
+          try {
+            if (tokenNum) localStorage.setItem(ACTIVE_TOKEN_KEY, String(tokenNum));
+          } catch (_err) {}
+        }
+
+        function getSavedActiveToken() {
+          try {
+            return localStorage.getItem(ACTIVE_TOKEN_KEY) || '';
+          } catch (_err) {
+            return '';
+          }
+        }
+
+        function clearSavedActiveToken() {
+          try {
+            localStorage.removeItem(ACTIVE_TOKEN_KEY);
+          } catch (_err) {}
+        }
 
         function getQueryParam(name) {
           var params = new URLSearchParams(window.location.search);
@@ -292,9 +371,24 @@
         function updateLangButtons() {
           langKnBtn.classList.toggle('active', activeLang === 'kn-IN');
           langHiBtn.classList.toggle('active', activeLang === 'hi-IN');
+          langEnBtn.classList.toggle('active', activeLang === 'en-IN');
         }
 
         function getSpeechText(patient) {
+          if (activeLang === 'en-IN') {
+            return (
+              patient.speechEn ||
+              'Token ' +
+                patient.tokenNumber +
+                '. ' +
+                patient.queuePositionText +
+                '. Next booth: ' +
+                patient.nextStationName +
+                '. Estimated wait: ' +
+                patient.estimatedWaitMinutes +
+                ' minutes.'
+            );
+          }
           return activeLang === 'hi-IN' ? patient.speechHi : patient.speechKn;
         }
 
@@ -325,24 +419,480 @@
           }
         }
 
+        var SHORT_LABELS = {
+          entry: { en: 'Entry Gate', hi: 'प्रवेश द्वार', kn: 'ಪ್ರವೇಶ ದ್ವಾರ' },
+          cp_central: { en: 'Water Canopy', hi: 'पानी / छाया', kn: 'ನೀರು / ನೆರಳು' },
+          cp_east: { en: 'East Benches', hi: 'बैठने की जगह', kn: 'ವಿಶ್ರಾಂತಿ ಬೆಂಚ್' },
+          vitals: { en: 'Vitals Check', hi: 'बीपी / जांच', kn: 'ಬಿಪಿ / ತಪಾಸಣೆ' },
+          lab: { en: 'Blood Test', hi: 'खून की जांच', kn: 'ರಕ್ತ ಪರೀಕ್ಷೆ' },
+          eye: { en: 'Eye Check', hi: 'आंख की जांच', kn: 'ಕಣ್ಣಿನ ತಪಾಸಣೆ' },
+          general: { en: 'Doctor Room', hi: 'डॉक्टर कमरा', kn: 'ವೈದ್ಯರ ಕೋಣೆ' },
+          pharmacy: { en: 'Medicines', hi: 'दवाइयां', kn: 'ಔಷಧಿಗಳು' },
+        };
+
+        var SHAPE_LOCAL = {
+          Triangle: { en: 'Triangle', hi: 'त्रिकोण', kn: 'ತ್ರಿಕೋನ' },
+          Square: { en: 'Square', hi: 'चौकोर', kn: 'ಚೌಕ' },
+          Circle: { en: 'Circle', hi: 'गोला', kn: 'ವೃತ್ತ' },
+          Star: { en: 'Star', hi: 'तारा', kn: 'ನಕ್ಷತ್ರ' },
+          Diamond: { en: 'Diamond', hi: 'हीरा', kn: 'ವಜ್ರ' },
+          Hexagon: { en: 'Hexagon', hi: 'षट्भुज', kn: 'ಷಡ್ಭುಜ' },
+        };
+
+        var COLOR_LOCAL = {
+          '#16A34A': { en: 'Green', hi: 'हरा', kn: 'ಹಸಿರು' },
+          '#D97706': { en: 'Amber / Yellow', hi: 'पीला', kn: 'ಹಳದಿ' },
+          '#2563EB': { en: 'Blue', hi: 'नीला', kn: 'ನೀಲಿ' },
+          '#0D9488': { en: 'Teal / Green', hi: 'हरा-नीला', kn: 'ಹಸಿರು-ನೀಲಿ' },
+          '#DB2777': { en: 'Pink / Red', hi: 'गुलाबी', kn: 'ಗುಲಾಬಿ' },
+        };
+
+        function getLangKey() {
+          if (activeLang === 'en-IN') return 'en';
+          if (activeLang === 'hi-IN') return 'hi';
+          return 'kn';
+        }
+
+        function createPictogramGroup(kind, color, scale) {
+          var s = scale || 1;
+          var g = UI.svgEl('g', { transform: 'scale(' + s + ')' });
+          var stroke = color || '#0f172a';
+
+          if (kind === 'you') {
+            // Walking person pictogram
+            g.appendChild(UI.svgEl('circle', { cx: 0, cy: -8, r: 3.6, fill: stroke }));
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -1 -3 L 2 -3 L 5 3 M -1 -3 L -5 2 M 0 -3 L 0 4 L -4 11 M 0 4 L 5 11',
+              fill: 'none',
+              stroke: stroke,
+              'stroke-width': 2.6,
+              'stroke-linecap': 'round',
+              'stroke-linejoin': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'entry') {
+            // Archway / Entry gate
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -9 9 L -9 -2 A 9 9 0 0 1 9 -2 L 9 9 M -11 9 L 11 9 M -3 9 L -3 2 L 3 2 L 3 9',
+              fill: 'none',
+              stroke: stroke,
+              'stroke-width': 2.2,
+              'stroke-linecap': 'round',
+              'stroke-linejoin': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'checkpoint') {
+            // Shade canopy / water rest stop
+            g.appendChild(UI.svgEl('polygon', {
+              points: '0,-10 -11,-1 11,-1',
+              fill: stroke,
+              'fill-opacity': '0.2',
+              stroke: stroke,
+              'stroke-width': 2,
+              'stroke-linejoin': 'round',
+            }));
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -7 -1 L -7 9 M 7 -1 L 7 9 M 0 2 C 0 2 3.5 5.5 3.5 7.5 A 3.5 3.5 0 0 1 -3.5 7.5 C -3.5 5.5 0 2 0 2 Z',
+              fill: stroke,
+              'fill-opacity': '0.25',
+              stroke: stroke,
+              'stroke-width': 1.8,
+              'stroke-linecap': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'vitals') {
+            // Heart + pulse wave
+            g.appendChild(UI.svgEl('path', {
+              d: 'M 0 9 C -7 4 -10 0 -10 -4 A 5 5 0 0 1 0 -6 A 5 5 0 0 1 10 -4 C 10 0 7 4 0 9 Z',
+              fill: stroke,
+              'fill-opacity': '0.18',
+              stroke: stroke,
+              'stroke-width': 2,
+              'stroke-linejoin': 'round',
+            }));
+            g.appendChild(UI.svgEl('polyline', {
+              points: '-6,0 -2.5,0 -1,-4 1.5,3.5 3,0 6,0',
+              fill: 'none',
+              stroke: stroke,
+              'stroke-width': 1.9,
+              'stroke-linecap': 'round',
+              'stroke-linejoin': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'lab') {
+            // Blood drop
+            g.appendChild(UI.svgEl('path', {
+              d: 'M 0 -10 C 0 -10 7.5 -1 7.5 3.8 A 7.5 7.5 0 0 1 -7.5 3.8 C -7.5 -1 0 -10 0 -10 Z',
+              fill: stroke,
+              'fill-opacity': '0.22',
+              stroke: stroke,
+              'stroke-width': 2.1,
+              'stroke-linejoin': 'round',
+            }));
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -3 3 A 3 3 0 0 0 0 6',
+              fill: 'none',
+              stroke: stroke,
+              'stroke-width': 1.8,
+              'stroke-linecap': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'eye') {
+            // Clear Eye icon
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -11 0 C -7 -6.5 7 -6.5 11 0 C 7 6.5 -7 6.5 -11 0 Z',
+              fill: '#ffffff',
+              stroke: stroke,
+              'stroke-width': 2.2,
+              'stroke-linejoin': 'round',
+            }));
+            g.appendChild(UI.svgEl('circle', {
+              cx: 0,
+              cy: 0,
+              r: 4.2,
+              fill: stroke,
+            }));
+            g.appendChild(UI.svgEl('circle', { cx: -1.4, cy: -1.4, r: 1.3, fill: '#ffffff' }));
+            return g;
+          }
+          if (kind === 'general') {
+            // Bold Medical Cross
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -3 -9 L 3 -9 L 3 -3 L 9 -3 L 9 3 L 3 3 L 3 9 L -3 9 L -3 3 L -9 3 L -9 -3 L -3 -3 Z',
+              fill: stroke,
+              'fill-opacity': '0.2',
+              stroke: stroke,
+              'stroke-width': 2,
+              'stroke-linejoin': 'round',
+            }));
+            return g;
+          }
+          if (kind === 'pharmacy') {
+            // Pill bottle / capsule
+            g.appendChild(UI.svgEl('rect', {
+              x: -7,
+              y: -5,
+              width: 14,
+              height: 14,
+              rx: 2.5,
+              fill: stroke,
+              'fill-opacity': '0.18',
+              stroke: stroke,
+              'stroke-width': 2,
+            }));
+            g.appendChild(UI.svgEl('rect', {
+              x: -5,
+              y: -9,
+              width: 10,
+              height: 4,
+              rx: 1,
+              fill: stroke,
+            }));
+            g.appendChild(UI.svgEl('path', {
+              d: 'M -3 2 L 3 2 M 0 -1 L 0 5',
+              stroke: stroke,
+              'stroke-width': 2,
+              'stroke-linecap': 'round',
+            }));
+            return g;
+          }
+          // Default checkmark / done flag
+          g.appendChild(UI.svgEl('polyline', {
+            points: '-7,0 -2,5 8,-6',
+            fill: 'none',
+            stroke: stroke,
+            'stroke-width': 2.6,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          }));
+          return g;
+        }
+
+        function createShapeOutline(shape, radius, fill, stroke, strokeWidth) {
+          var name = String(shape || 'Circle').toLowerCase();
+          var r = radius;
+          if (name === 'triangle') {
+            return UI.svgEl('polygon', {
+              points: '0,' + (-r) + ' ' + Math.round(r * 0.92) + ',' + Math.round(r * 0.78) + ' ' + Math.round(-r * 0.92) + ',' + Math.round(r * 0.78),
+              fill: fill,
+              stroke: stroke,
+              'stroke-width': strokeWidth,
+              'stroke-linejoin': 'round',
+            });
+          }
+          if (name === 'square') {
+            var side = Math.round(r * 1.65);
+            return UI.svgEl('rect', {
+              x: -side / 2,
+              y: -side / 2,
+              width: side,
+              height: side,
+              rx: 8,
+              fill: fill,
+              stroke: stroke,
+              'stroke-width': strokeWidth,
+            });
+          }
+          if (name === 'diamond') {
+            return UI.svgEl('polygon', {
+              points: '0,' + (-r) + ' ' + r + ',0 0,' + r + ' ' + (-r) + ',0',
+              fill: fill,
+              stroke: stroke,
+              'stroke-width': strokeWidth,
+              'stroke-linejoin': 'round',
+            });
+          }
+          if (name === 'hexagon') {
+            var pts = [];
+            for (var i = 0; i < 6; i++) {
+              var ang = (Math.PI / 3) * i - Math.PI / 2;
+              pts.push(Math.round(Math.cos(ang) * r) + ',' + Math.round(Math.sin(ang) * r));
+            }
+            return UI.svgEl('polygon', {
+              points: pts.join(' '),
+              fill: fill,
+              stroke: stroke,
+              'stroke-width': strokeWidth,
+              'stroke-linejoin': 'round',
+            });
+          }
+          if (name === 'star') {
+            var spts = [];
+            for (var k = 0; k < 10; k++) {
+              var rad = k % 2 === 0 ? r * 1.06 : r * 0.56;
+              var sang = (Math.PI / 5) * k - Math.PI / 2;
+              spts.push(Math.round(Math.cos(sang) * rad) + ',' + Math.round(Math.sin(sang) * rad));
+            }
+            return UI.svgEl('polygon', {
+              points: spts.join(' '),
+              fill: fill,
+              stroke: stroke,
+              'stroke-width': strokeWidth,
+              'stroke-linejoin': 'round',
+            });
+          }
+          return UI.svgEl('circle', {
+            cx: 0,
+            cy: 0,
+            r: r,
+            fill: fill,
+            stroke: stroke,
+            'stroke-width': strokeWidth,
+          });
+        }
+
+        function createPictogramBadgeSvg(kind, color, size) {
+          var s = size || 32;
+          var svg = UI.svgEl('svg', { width: s, height: s, viewBox: '-15 -15 30 30', 'aria-hidden': 'true' });
+          svg.appendChild(createPictogramGroup(kind, color, 1));
+          return svg;
+        }
+
+        function buildDirectionsSpeech(patient) {
+          var stepsCount = Math.max(4, Math.round((patient.navigation.distanceMeters || 0) * 1.35));
+          var tapeColorObj = COLOR_LOCAL[String(patient.floorZoneColor || '').toUpperCase()] || { en: 'colored', hi: 'रंगीन', kn: 'ಬಣ್ಣದ' };
+          var tapeShapeObj = SHAPE_LOCAL[patient.floorZoneShape] || { en: patient.floorZoneShape, hi: patient.floorZoneShape, kn: patient.floorZoneShape };
+
+          if (patient.status === 'completed') {
+            if (activeLang === 'en-IN') {
+              return 'All your health checkups are completed. Please proceed toward the Main Exit gate.';
+            }
+            return activeLang === 'hi-IN'
+              ? 'आपकी सभी जांच पूरी हो गई हैं। मुख्य निकास द्वार की ओर जाएं।'
+              : 'ನಿಮ್ಮ ಎಲ್ಲಾ ಆರೋಗ್ಯ ತಪಾಸಣೆಗಳು ಪೂರ್ಣಗೊಂಡಿವೆ. ಮುಖ್ಯ ನಿರ್ಗಮನ ದ್ವಾರದ ಕಡೆಗೆ ಹೋಗಿ.';
+          }
+          if (activeLang === 'en-IN') {
+            return (
+              'You are currently at ' + patient.navigation.fromNodeLabel + '. ' +
+              'Follow the ' + tapeColorObj.en + ' ' + tapeShapeObj.en + ' floor tape. ' +
+              'Walk about ' + stepsCount + ' steps to ' + patient.nextStationName + '.'
+            );
+          }
+          if (activeLang === 'hi-IN') {
+            return (
+              'आप अभी ' + patient.navigation.fromNodeLabel + ' पर हैं। ' +
+              tapeColorObj.hi + ' ' + tapeShapeObj.hi + ' निशान वाली पट्टी के पीछे चलें। ' +
+              'लगभग ' + stepsCount + ' कदम दूर ' + patient.nextStationName + ' है।'
+            );
+          }
+          return (
+            'ನೀವು ಈಗ ' + patient.navigation.fromNodeLabel + ' ನಲ್ಲಿದ್ದೀರಿ. ' +
+            tapeColorObj.kn + ' ' + tapeShapeObj.kn + ' ಗುರುತಿನ ಪಟ್ಟಿಯನ್ನು ಅನುಸರಿಸಿ ನಡೆಯಿರಿ. ' +
+            'ಸುಮಾರು ' + stepsCount + ' ಹೆಜ್ಜೆ ದೂರದಲ್ಲಿ ' + patient.nextStationName + ' ಇದೆ.'
+          );
+        }
+
+        function renderVisualRouteStrip(patient, nodeById, stationByNode) {
+          UI.clear(pVisualStrip);
+          var lk = getLangKey();
+          var fromNode = nodeById[patient.navigation.fromNodeId];
+          var toNode = nodeById[patient.navigation.toNodeId];
+          var toStation = toNode ? stationByNode[toNode.id] : null;
+          var fromShort = SHORT_LABELS[patient.navigation.fromNodeId] || {
+            en: patient.navigation.fromNodeLabel,
+            hi: patient.navigation.fromNodeLabel,
+            kn: patient.navigation.fromNodeLabel,
+          };
+
+          if (patient.status === 'completed') {
+            pVisualStrip.appendChild(
+              UI.el('div', { className: 'visual-step-box', style: 'grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 12px;' }, [
+                createPictogramBadgeSvg('completed', '#16A34A', 36),
+                UI.el('div', { style: 'text-align: left;' }, [
+                  UI.el('div', {
+                    style: 'font-size: 14px; font-weight: 700; color: var(--green-ink);',
+                    text: lk === 'en' ? 'Checkup Complete · Exit Camp' : lk === 'hi' ? 'जांच पूरी हुई · बाहर निकलें' : 'ತಪಾಸಣೆ ಪೂರ್ಣ · ನಿರ್ಗಮಿಸಿ',
+                  }),
+                  UI.el('div', { style: 'font-size: 12.5px; color: var(--ink-muted);', text: 'All stations done. Walk toward Main Exit.' }),
+                ]),
+              ])
+            );
+            return;
+          }
+
+          var distM = patient.navigation.distanceMeters || 0;
+          var stepsEst = Math.max(3, Math.round(distM * 1.35));
+          var tapeColor = patient.floorZoneColor || '#0D9488';
+          var tapeColorObj = COLOR_LOCAL[String(tapeColor).toUpperCase()] || { en: 'Floor', hi: 'रंगीन', kn: 'ಬಣ್ಣದ' };
+          var tapeShapeObj = SHAPE_LOCAL[patient.floorZoneShape] || { en: patient.floorZoneShape, hi: patient.floorZoneShape, kn: patient.floorZoneShape };
+          var targetDept = (toStation && toStation.department) || patient.assignedDepartment || 'general';
+          var targetShort = SHORT_LABELS[targetDept] || { en: patient.nextStationName, hi: patient.nextStationName, kn: patient.nextStationName };
+
+          // Step 1: You Are Here
+          pVisualStrip.appendChild(
+            UI.el('div', { className: 'visual-step-box', style: 'border-color: #93c5fd; background: #eff6ff;' }, [
+              UI.el('div', {
+                style: 'font-size: 11px; font-weight: 700; color: #1e40af;',
+                text: lk === 'en' ? '1. You Are Here' : lk === 'hi' ? '1. आप यहाँ हैं' : '1. ನೀವು ಇಲ್ಲಿದ್ದೀರಿ',
+              }),
+              createPictogramBadgeSvg('you', '#1d4ed8', 32),
+              UI.el('div', { style: 'font-size: 13px; font-weight: 700; color: var(--ink);', text: fromShort[lk] }),
+              UI.el('div', {
+                style: 'font-size: 11.5px; color: var(--ink-muted);',
+                text: lk === 'en' ? patient.navigation.fromNodeLabel : fromShort.en,
+              }),
+            ])
+          );
+
+          // Arrow + Steps
+          pVisualStrip.appendChild(
+            UI.el('div', { className: 'visual-step-arrow' }, [
+              UI.el('span', { style: 'font-size: 18px;', text: '→' }),
+              UI.el('span', { text: '~' + stepsEst + (lk === 'en' ? ' steps' : lk === 'hi' ? ' कदम' : ' ಹೆಜ್ಜೆ') }),
+              UI.el('span', { style: 'font-size: 11px; color: var(--ink-muted);', text: distM + 'm' }),
+            ])
+          );
+
+          // Step 2: Follow Floor Tape Color & Shape
+          pVisualStrip.appendChild(
+            UI.el('div', { className: 'visual-step-box' }, [
+              UI.el('div', {
+                style: 'font-size: 11px; font-weight: 700; color: var(--ink-muted);',
+                text: lk === 'en' ? '2. Follow This Sign' : lk === 'hi' ? '2. यह निशान देखें' : '2. ಈ ಗುರುತು ಅನುಸರಿಸಿ',
+              }),
+              UI.renderZoneShapeSvg(patient.floorZoneShape, tapeColor, 32),
+              UI.el('div', { style: 'font-size: 13px; font-weight: 700; color: var(--ink);', text: tapeColorObj[lk] + ' ' + tapeShapeObj[lk] }),
+              UI.el('div', {
+                style: 'font-size: 11.5px; color: var(--ink-muted);',
+                text: lk === 'en' ? 'Floor Tape Guide' : tapeColorObj.en + ' ' + patient.floorZoneShape + ' Tape',
+              }),
+            ])
+          );
+
+          // Arrow
+          pVisualStrip.appendChild(
+            UI.el('div', { className: 'visual-step-arrow' }, [
+              UI.el('span', { style: 'font-size: 18px;', text: '→' }),
+            ])
+          );
+
+          // Step 3: Target Medical Tent Picture
+          pVisualStrip.appendChild(
+            UI.el('div', { className: 'visual-step-box', style: 'border-color: ' + tapeColor + '; background: #f0fdfa;' }, [
+              UI.el('div', {
+                style: 'font-size: 11px; font-weight: 700; color: #0f766e;',
+                text: lk === 'en' ? '3. Arrive Here' : lk === 'hi' ? '3. यहाँ पहुंचें' : '3. ಇಲ್ಲಿಗೆ ಬನ್ನಿ',
+              }),
+              createPictogramBadgeSvg(targetDept, tapeColor, 32),
+              UI.el('div', { style: 'font-size: 13px; font-weight: 700; color: var(--ink);', text: targetShort[lk] }),
+              UI.el('div', { style: 'font-size: 11.5px; color: var(--ink-muted);', text: patient.nextStationName }),
+            ])
+          );
+        }
+
+        function handleMapNodeTap(node, station, isHere, isTarget, isCompleted, patient) {
+          var lk = getLangKey();
+          var dept = station ? station.department : node.id;
+          var shortObj = SHORT_LABELS[dept] || { en: node.label, hi: node.label, kn: node.label };
+          var title = station ? station.name : node.label;
+          var roleText = '';
+          if (isHere) {
+            roleText = lk === 'en' ? 'You are here right now.' : lk === 'hi' ? 'आप अभी यहाँ हैं।' : 'ನೀವು ಈಗ ಇಲ್ಲಿದ್ದೀರಿ.';
+          } else if (isTarget) {
+            roleText = lk === 'en' ? 'Please go to this booth next.' : lk === 'hi' ? 'आपको अभी यहाँ जाना है।' : 'ನೀವು ಈಗ ಇಲ್ಲಿಗೆ ಹೋಗಬೇಕು.';
+          } else if (isCompleted) {
+            roleText = lk === 'en' ? 'This checkup is completed.' : lk === 'hi' ? 'यह जांच हो चुकी है।' : 'ಈ ತಪಾಸಣೆ ಮುಗಿದಿದೆ.';
+          } else {
+            roleText = lk === 'en' ? 'Another department booth.' : lk === 'hi' ? 'यह अन्य विभाग का बूथ है।' : 'ಇದು ಬೇರೆ ವಿಭಾಗದ ಬೂತ್.';
+          }
+
+          var displayMsg = shortObj[lk] + ' (' + title + ') — ' + roleText;
+          pMapTapCallout.classList.remove('hidden');
+          UI.setText(pMapTapCallout, displayMsg);
+          var speakText = (lk === 'en' ? title : shortObj[lk]) + '. ' + roleText;
+          UI.speakAnnouncement(speakText, activeLang || patient.preferredLang);
+        }
+
         function renderPatientMap(patient, mapData) {
           UI.clear(patientMapSvg);
           var nodes = mapData.nodes || [];
           var edges = mapData.edges || [];
+          var stations = mapData.stations || [];
           var nodeById = {};
           nodes.forEach(function (n) {
             nodeById[n.id] = n;
           });
+          var stationByNode = {};
+          stations.forEach(function (s) {
+            stationByNode[s.nodeId] = s;
+          });
 
-          // Subtle background grid
-          for (var gx = 50; gx < 900; gx += 50) {
-            patientMapSvg.appendChild(UI.svgEl('line', { x1: gx, y1: 0, x2: gx, y2: 500, stroke: '#e2e8f0', 'stroke-width': 1 }));
-          }
-          for (var gy = 50; gy < 500; gy += 50) {
-            patientMapSvg.appendChild(UI.svgEl('line', { x1: 0, y1: gy, x2: 900, y2: gy, stroke: '#e2e8f0', 'stroke-width': 1 }));
-          }
+          var lk = getLangKey();
+          var routeColor = patient.floorZoneColor || '#0d9488';
 
-          // Base Corridors
+          // Update visual 3-step guide strip above the map
+          renderVisualRouteStrip(patient, nodeById, stationByNode);
+
+          // Update concise inline legend
+          var tapeColorObj = COLOR_LOCAL[String(routeColor).toUpperCase()] || { en: 'Teal', hi: 'रंगीन', kn: 'ಬಣ್ಣದ' };
+          var tapeShapeObj = SHAPE_LOCAL[patient.floorZoneShape] || { en: patient.floorZoneShape, hi: patient.floorZoneShape, kn: patient.floorZoneShape };
+          UI.setText(
+            pMapLegendInline,
+            (lk === 'en' ? 'Sign: ' : lk === 'hi' ? 'निशान: ' : 'ಗುರುತು: ') +
+              tapeColorObj[lk] + ' ' + tapeShapeObj[lk] +
+              (lk === 'en' ? '' : ' (' + patient.floorZoneShape + ')')
+          );
+
+          // Clean outdoor camp ground (no confusing engineering graph grid)
+          patientMapSvg.appendChild(
+            UI.svgEl('rect', {
+              x: 16,
+              y: 2,
+              width: 868,
+              height: 534,
+              rx: 18,
+              fill: '#f8fafc',
+              stroke: '#e2e8f0',
+              'stroke-width': 2,
+            })
+          );
+
+          // Walkable Stone Footpaths (wide outdoor corridor bands)
           edges.forEach(function (e) {
             var a = nodeById[e.fromNodeId];
             var b = nodeById[e.toNodeId];
@@ -354,14 +904,30 @@
                 x2: b.x,
                 y2: b.y,
                 stroke: '#cbd5e1',
-                'stroke-width': 5,
+                'stroke-width': 16,
+                'stroke-linecap': 'round',
+              })
+            );
+            patientMapSvg.appendChild(
+              UI.svgEl('line', {
+                x1: a.x,
+                y1: a.y,
+                x2: b.x,
+                y2: b.y,
+                stroke: '#f1f5f9',
+                'stroke-width': 10,
                 'stroke-linecap': 'round',
               })
             );
           });
 
-          // Animated A* Route Path
+          // Highlighted Active Route + Directional Walking Arrows
           var pathIds = (patient.navigation && patient.navigation.pathIds) || [];
+          var pathSet = {};
+          pathIds.forEach(function (pid, idx) {
+            pathSet[pid] = idx;
+          });
+
           if (pathIds.length >= 2) {
             var pts = pathIds
               .map(function (id) {
@@ -371,83 +937,310 @@
               .filter(Boolean)
               .join(' ');
 
+            // Soft colored floor-tape glow under route
             patientMapSvg.appendChild(
               UI.svgEl('polyline', {
                 points: pts,
                 fill: 'none',
-                stroke: '#0d9488',
+                stroke: routeColor,
+                'stroke-opacity': '0.24',
+                'stroke-width': 18,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+              })
+            );
+
+            // Animated floor-tape walking strip
+            patientMapSvg.appendChild(
+              UI.svgEl('polyline', {
+                points: pts,
+                fill: 'none',
+                stroke: routeColor,
                 'stroke-width': 7,
                 'stroke-linecap': 'round',
                 'stroke-linejoin': 'round',
                 class: 'route-path-animated',
               })
             );
+
+            // Clear Directional Chevrons + Step Count along every active segment
+            for (var seg = 0; seg < pathIds.length - 1; seg++) {
+              var na = nodeById[pathIds[seg]];
+              var nb = nodeById[pathIds[seg + 1]];
+              if (!na || !nb) continue;
+
+              var dx = nb.x - na.x;
+              var dy = nb.y - na.y;
+              var segLen = Math.hypot(dx, dy);
+              var angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+              var segMeters = Math.max(3, Math.round(segLen / 12));
+              var segSteps = Math.max(4, Math.round(segMeters * 1.35));
+
+              // Use 1 centered arrow on shorter corridors so arrow heads never clip node halos
+              var arrowPositions = segLen < 195 ? [0.48] : [0.35, 0.65];
+              arrowPositions.forEach(function (t) {
+                var ax = na.x + dx * t;
+                var ay = na.y + dy * t;
+                var arrowG = UI.svgEl('g', {
+                  transform: 'translate(' + Math.round(ax) + ',' + Math.round(ay) + ') rotate(' + angleDeg.toFixed(1) + ')',
+                });
+                arrowG.appendChild(
+                  UI.svgEl('circle', { cx: 0, cy: 0, r: 11, fill: '#ffffff', stroke: routeColor, 'stroke-width': 2.5 })
+                );
+                arrowG.appendChild(
+                  UI.svgEl('polygon', {
+                    points: '-3,-5 6,0 -3,5 -1,0',
+                    fill: routeColor,
+                  })
+                );
+                patientMapSvg.appendChild(arrowG);
+              });
+
+              // Step count tag offset cleanly away from the corridor & arrows
+              var mx = (na.x + nb.x) / 2;
+              var my = (na.y + nb.y) / 2;
+              var isMostlyHoriz = Math.abs(dx) >= Math.abs(dy);
+              var tagX = isMostlyHoriz ? mx : mx + 52;
+              var tagY = isMostlyHoriz ? my - 24 : my;
+              patientMapSvg.appendChild(
+                UI.svgEl('rect', {
+                  x: Math.round(tagX - 36),
+                  y: Math.round(tagY - 11),
+                  width: 72,
+                  height: 22,
+                  rx: 6,
+                  fill: '#ffffff',
+                  stroke: routeColor,
+                  'stroke-width': 1.5,
+                })
+              );
+              var stepLbl = UI.svgEl('text', {
+                x: Math.round(tagX),
+                y: Math.round(tagY + 3.5),
+                'text-anchor': 'middle',
+                'font-size': 10.5,
+                'font-weight': 700,
+                fill: '#0f172a',
+              });
+              stepLbl.textContent = '~' + segSteps + (lk === 'en' ? ' steps' : lk === 'hi' ? ' कदम' : ' ಹೆಜ್ಜೆ');
+              patientMapSvg.appendChild(stepLbl);
+            }
           }
 
-          // Nodes
-          nodes.forEach(function (n) {
+          // Completed departments set
+          var completedDepts = {};
+          (patient.completedStations || []).forEach(function (d) {
+            completedDepts[d] = true;
+          });
+
+          // Render Nodes (Draw inactive first, then path nodes, then YOU and TARGET on top)
+          var sortedNodes = nodes.slice().sort(function (a, b) {
+            var score = function (n) {
+              if (patient.navigation && patient.navigation.toNodeId === n.id) return 4;
+              if (patient.navigation && patient.navigation.fromNodeId === n.id) return 3;
+              if (pathSet[n.id] !== undefined) return 2;
+              return 1;
+            };
+            return score(a) - score(b);
+          });
+
+          sortedNodes.forEach(function (n) {
+            var st = stationByNode[n.id] || null;
             var isHere = patient.navigation && patient.navigation.fromNodeId === n.id;
             var isTarget = patient.navigation && patient.navigation.toNodeId === n.id;
+            var onRoute = pathSet[n.id] !== undefined;
+            var isCompleted = Boolean(st && completedDepts[st.department] && !isTarget);
 
-            var stroke = '#64748b';
-            var fill = '#ffffff';
-            var radius = n.nodeType === 'booth' ? 22 : 16;
+            var deptKey = st ? st.department : n.id === 'entry' ? 'entry' : 'checkpoint';
+            var shortObj = SHORT_LABELS[deptKey] || { en: n.label, hi: n.label, kn: n.label };
+            var iconColor = isHere ? '#1d4ed8' : isTarget ? routeColor : isCompleted ? '#15803d' : n.floorZoneColor || '#475569';
+
+            var g = UI.svgEl('g', {
+              transform: 'translate(' + n.x + ',' + n.y + ')',
+              class: 'map-node-btn',
+              role: 'button',
+              tabindex: '0',
+              'aria-label': (st ? st.name : n.label) + (isHere ? ' (You are here)' : isTarget ? ' (Your destination)' : ''),
+              opacity: isHere || isTarget || onRoute || isCompleted ? '1' : '0.62',
+            });
+
+            g.addEventListener('click', function () {
+              handleMapNodeTap(n, st, isHere, isTarget, isCompleted, patient);
+            });
+            g.addEventListener('keydown', function (ev) {
+              if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                handleMapNodeTap(n, st, isHere, isTarget, isCompleted, patient);
+              }
+            });
+
+            var radius = isTarget ? 34 : isHere ? 30 : n.nodeType === 'booth' ? 24 : 20;
 
             if (isHere) {
-              stroke = '#2563eb';
-              fill = '#dbeafe';
-              radius = 24;
+              g.appendChild(
+                UI.svgEl('circle', {
+                  cx: 0,
+                  cy: 0,
+                  r: 42,
+                  fill: '#3b82f6',
+                  'fill-opacity': '0.18',
+                  class: 'here-pulse-ring',
+                })
+              );
             }
+
             if (isTarget) {
-              stroke = '#0d9488';
-              fill = '#ccfbf1';
-              radius = 26;
+              // Giant Floor Tape Shape halo matching physical tape on the camp floor
+              g.appendChild(
+                createShapeOutline(
+                  patient.floorZoneShape || n.floorZoneShape,
+                  44,
+                  '#ffffff',
+                  routeColor,
+                  4
+                )
+              );
+              g.appendChild(
+                UI.svgEl('circle', {
+                  cx: 0,
+                  cy: 0,
+                  r: 30,
+                  fill: routeColor,
+                  'fill-opacity': '0.14',
+                })
+              );
+            } else {
+              g.appendChild(
+                UI.svgEl('circle', {
+                  cx: 0,
+                  cy: 0,
+                  r: radius,
+                  fill: isHere ? '#dbeafe' : isCompleted ? '#dcfce7' : '#ffffff',
+                  stroke: isHere ? '#1d4ed8' : isCompleted ? '#16a34a' : onRoute ? routeColor : '#94a3b8',
+                  'stroke-width': isHere || onRoute ? 4 : 2.5,
+                })
+              );
             }
 
-            var g = UI.svgEl('g', { transform: 'translate(' + n.x + ',' + n.y + ')' });
-            g.appendChild(
-              UI.svgEl('circle', {
-                cx: 0,
-                cy: 0,
-                r: radius,
-                fill: fill,
-                stroke: stroke,
-                'stroke-width': isHere || isTarget ? 4 : 2,
-              })
-            );
+            // Pictogram inside node
+            var picScale = isTarget ? 1.45 : isHere ? 1.3 : 1.05;
+            g.appendChild(createPictogramGroup(isHere ? 'you' : deptKey, iconColor, picScale));
 
-            var badgeTxt = UI.svgEl('text', {
-              x: 0,
-              y: 4,
-              'text-anchor': 'middle',
-              'font-size': 10,
-              'font-weight': 800,
-              fill: '#0f172a',
-            });
-            badgeTxt.textContent = isHere ? 'YOU' : isTarget ? 'GO' : n.nodeType === 'entry' ? 'IN' : '';
-            g.appendChild(badgeTxt);
+            // Small Floor-Tape Shape marker on booth top-left
+            if (n.nodeType === 'booth' && !isTarget) {
+              var shapeCorner = UI.svgEl('g', { transform: 'translate(' + (-radius + 4) + ',' + (-radius + 4) + ')' });
+              shapeCorner.appendChild(
+                UI.svgEl('circle', { cx: 0, cy: 0, r: 9, fill: '#ffffff', stroke: '#cbd5e1', 'stroke-width': 1.2 })
+              );
+              shapeCorner.appendChild(createShapeOutline(n.floorZoneShape, 6, n.floorZoneColor, n.floorZoneColor, 1));
+              g.appendChild(shapeCorner);
+            }
+
+            // Completed Checkmark Badge on top-right
+            if (isCompleted) {
+              var doneCorner = UI.svgEl('g', { transform: 'translate(' + (radius - 2) + ',' + (-radius + 2) + ')' });
+              doneCorner.appendChild(UI.svgEl('circle', { cx: 0, cy: 0, r: 10, fill: '#16a34a', stroke: '#ffffff', 'stroke-width': 2 }));
+              doneCorner.appendChild(
+                UI.svgEl('polyline', {
+                  points: '-4,0 -1,3 4.5,-3',
+                  fill: 'none',
+                  stroke: '#ffffff',
+                  'stroke-width': 2.2,
+                  'stroke-linecap': 'round',
+                  'stroke-linejoin': 'round',
+                })
+              );
+              g.appendChild(doneCorner);
+            }
+
+            // Waypoint step number for intermediate route checkpoints
+            if (onRoute && !isHere && !isTarget) {
+              var stepBadge = UI.svgEl('g', { transform: 'translate(' + (radius - 2) + ',' + (-radius + 2) + ')' });
+              stepBadge.appendChild(UI.svgEl('circle', { cx: 0, cy: 0, r: 10, fill: routeColor, stroke: '#ffffff', 'stroke-width': 2 }));
+              var stepNum = UI.svgEl('text', {
+                x: 0,
+                y: 3.5,
+                'text-anchor': 'middle',
+                'font-size': 10.5,
+                'font-weight': 800,
+                fill: '#ffffff',
+              });
+              stepNum.textContent = String(pathSet[n.id]);
+              stepBadge.appendChild(stepNum);
+              g.appendChild(stepBadge);
+            }
+
+            // Clean two-line Bilingual Label Box positioned away from active corridors
+            var boxW = isHere || isTarget ? 186 : 156;
+            var boxH = isHere || isTarget ? 38 : 30;
+            var hasDownwardActive = false;
+            var hasUpwardActive = false;
+            if (onRoute) {
+              var routeIdx = pathSet[n.id];
+              [routeIdx - 1, routeIdx + 1].forEach(function (adjIdx) {
+                if (adjIdx >= 0 && adjIdx < pathIds.length) {
+                  var adjNode = nodeById[pathIds[adjIdx]];
+                  if (adjNode) {
+                    if (adjNode.y > n.y + 40) hasDownwardActive = true;
+                    if (adjNode.y < n.y - 40) hasUpwardActive = true;
+                  }
+                }
+              });
+            }
+            var placeAbove = n.y < 180 || (n.y < 320 && hasDownwardActive && !hasUpwardActive);
+            var clearance = isTarget ? 46 : radius + 6;
+            var boxY = placeAbove ? -(clearance + boxH) : clearance;
+            var labelOffsetX = 0;
+            if (n.x - boxW / 2 < 24) {
+              labelOffsetX = 24 - (n.x - boxW / 2);
+            } else if (n.x + boxW / 2 > 876) {
+              labelOffsetX = 876 - (n.x + boxW / 2);
+            }
+            var boxBg = isHere ? '#1e40af' : isTarget ? '#0f172a' : '#ffffff';
+            var boxStroke = isHere ? '#1d4ed8' : isTarget ? routeColor : '#cbd5e1';
 
             g.appendChild(
               UI.svgEl('rect', {
-                x: -82,
-                y: radius + 6,
-                width: 164,
-                height: 20,
-                rx: 5,
-                fill: isHere ? '#1e40af' : isTarget ? '#0f766e' : '#ffffff',
-                stroke: '#cbd5e1',
+                x: labelOffsetX - boxW / 2,
+                y: boxY,
+                width: boxW,
+                height: boxH,
+                rx: 8,
+                fill: boxBg,
+                stroke: boxStroke,
+                'stroke-width': isTarget ? 2.5 : 1.5,
               })
             );
-            var lbl = UI.svgEl('text', {
-              x: 0,
-              y: radius + 20,
+
+            var primaryLine = UI.svgEl('text', {
+              x: labelOffsetX,
+              y: boxY + (isHere || isTarget ? 15 : 13),
               'text-anchor': 'middle',
-              'font-size': 10.5,
-              'font-weight': 700,
+              'font-size': isHere || isTarget ? 11.5 : 10.5,
+              'font-weight': 800,
               fill: isHere || isTarget ? '#ffffff' : '#0f172a',
             });
-            lbl.textContent = isHere ? 'YOU ARE HERE' : n.label;
-            g.appendChild(lbl);
+            primaryLine.textContent = isHere
+              ? (lk === 'en' ? 'YOU ARE HERE' : lk === 'hi' ? 'आप यहाँ हैं · YOU' : 'ನೀವು ಇಲ್ಲಿದ್ದೀರಿ · YOU')
+              : isTarget
+              ? (lk === 'en' ? 'GO HERE · ' : lk === 'hi' ? 'यहाँ जाएं · ' : 'ಇಲ್ಲಿಗೆ ಹೋಗಿ · ') + shortObj[lk]
+              : shortObj[lk];
+            g.appendChild(primaryLine);
+
+            var subLine = UI.svgEl('text', {
+              x: labelOffsetX,
+              y: boxY + (isHere || isTarget ? 30 : 25),
+              'text-anchor': 'middle',
+              'font-size': 9.8,
+              'font-weight': 600,
+              fill: isHere || isTarget ? '#e2e8f0' : '#475569',
+            });
+            subLine.textContent = isHere
+              ? (st ? st.name : n.label)
+              : isTarget
+              ? patient.nextStationName + ' (' + patient.floorZoneShape + ')'
+              : (st ? st.name : n.label);
+            g.appendChild(subLine);
 
             patientMapSvg.appendChild(g);
           });
@@ -489,7 +1282,20 @@
           );
 
           UI.setText(pQueuePos, p.queuePositionText);
-          UI.setText(pWaitTime, p.status === 'completed' ? '0 min' : p.estimatedWaitMinutes + ' min');
+          UI.setText(
+            pWaitTime,
+            p.estimatedWaitText || (p.status === 'completed' ? '0 min' : p.estimatedWaitMinutes + ' min')
+          );
+          if (p.status !== 'completed' && p.status !== 'in_service' && p.navigation && p.navigation.distanceMeters > 0) {
+            var walkSecText = p.walkSec !== undefined ? p.walkSec : p.navigation.walkingSeconds;
+            var totalEtaText =
+              p.totalEtaMinutes !== undefined
+                ? p.totalEtaMinutes
+                : Math.ceil(((p.estimatedWaitSec || p.estimatedWaitMinutes * 60) + (walkSecText || 0)) / 60);
+            UI.setText(pTotalEta, 'Walk ~' + walkSecText + 's · Total ETA: ' + totalEtaText + ' min');
+          } else {
+            UI.setText(pTotalEta, '');
+          }
           UI.setText(pDepartment, p.assignedDepartmentLabel);
           UI.setText(pStatus, p.statusLabel);
 
@@ -515,6 +1321,14 @@
           }
 
           UI.setText(pSpeechPreview, getSpeechText(p));
+
+          var directTokenUrl = window.location.origin + '/patient.html?token=' + encodeURIComponent(p.tokenNumber);
+          if (!pTokenQrBox.firstChild || pTokenQrBox.getAttribute('data-qr-token') !== p.tokenNumber) {
+            UI.clear(pTokenQrBox);
+            pTokenQrBox.setAttribute('data-qr-token', p.tokenNumber);
+            pTokenQrBox.appendChild(UI.renderOfflineQrSvg(directTokenUrl, 96));
+            UI.setText(pTokenQrUrl, directTokenUrl);
+          }
 
           if (p.status === 'completed') {
             UI.setText(pNavSummary, 'Camp visit complete. Proceed toward Main Exit.');
@@ -575,6 +1389,11 @@
               lookupView.classList.add('hidden');
               dashView.classList.remove('hidden');
               switchTokenBtn.classList.remove('hidden');
+              if (payload && payload.patient && payload.patient.tokenNumber) {
+                saveActiveToken(payload.patient.tokenNumber);
+              } else {
+                saveActiveToken(identifier);
+              }
               saveOfflineCache(identifier, payload);
               renderPatientPayload(payload, false);
             })
@@ -629,7 +1448,8 @@
             return;
           }
 
-          var preferredLang = genLangSelect.value === 'hi-IN' ? 'hi-IN' : 'kn-IN';
+          var preferredLang =
+            ['en-IN', 'hi-IN', 'kn-IN'].indexOf(genLangSelect.value) >= 0 ? genLangSelect.value : 'kn-IN';
           var phone = (genPhoneInput.value || '').trim() || null;
 
           genSubmitBtn.disabled = true;
@@ -647,10 +1467,8 @@
             .then(function (result) {
               var issuedView = result.patientViews && result.patientViews[0];
               var issuedTok = result.createdTokens && result.createdTokens[0];
-              var tokenIdentifier =
-                (issuedView && issuedView.tokenId) ||
-                (issuedTok && issuedTok.id) ||
-                (issuedTok && issuedTok.tokenNumber);
+              var tokenNumber = (issuedView && issuedView.tokenNumber) || (issuedTok && issuedTok.tokenNumber);
+              var tokenIdentifier = tokenNumber || (issuedView && issuedView.tokenId) || (issuedTok && issuedTok.id);
 
               if (!tokenIdentifier) {
                 throw new Error('Token was created, but no token identifier was returned.');
@@ -659,19 +1477,34 @@
               activeLang = (issuedView && issuedView.preferredLang) || preferredLang;
               lastSeenAlertSeq = null;
               lastSeenStatus = null;
+              saveActiveToken(tokenIdentifier);
 
-              if (issuedView && result.map) {
-                var initialPayload = { patient: issuedView, map: result.map };
-                saveOfflineCache(tokenIdentifier, initialPayload);
-                lookupView.classList.add('hidden');
-                dashView.classList.remove('hidden');
-                switchTokenBtn.classList.remove('hidden');
-                renderPatientPayload(initialPayload, false);
-              }
+              var applyPendingCp = pendingCheckpointId
+                ? UI.apiFetch('/api/checkpoints/scan', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      tokenIdentifier: tokenIdentifier,
+                      checkpointNodeId: pendingCheckpointId,
+                    }),
+                  }).catch(function () { return null; })
+                : Promise.resolve(null);
 
-              window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(tokenIdentifier));
-              genForm.reset();
-              startPolling(tokenIdentifier);
+              return applyPendingCp.then(function (cpRes) {
+                pendingCheckpointId = null;
+                cpScanBanner.classList.add('hidden');
+                var viewToRender = (cpRes && cpRes.patient) || issuedView;
+                if (viewToRender && result.map) {
+                  var initialPayload = { patient: viewToRender, map: result.map };
+                  saveOfflineCache(tokenIdentifier, initialPayload);
+                  lookupView.classList.add('hidden');
+                  dashView.classList.remove('hidden');
+                  switchTokenBtn.classList.remove('hidden');
+                  renderPatientPayload(initialPayload, false);
+                }
+                window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(tokenIdentifier));
+                genForm.reset();
+                startPolling(tokenIdentifier);
+              });
             })
             .catch(function (err) {
               UI.setText(genError, err.message);
@@ -691,8 +1524,22 @@
           activeLang = null;
           lastSeenAlertSeq = null;
           lastSeenStatus = null;
-          window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(val));
-          startPolling(val);
+          var applyPendingCp = pendingCheckpointId
+            ? UI.apiFetch('/api/checkpoints/scan', {
+                method: 'POST',
+                body: JSON.stringify({
+                  tokenIdentifier: val,
+                  checkpointNodeId: pendingCheckpointId,
+                }),
+              }).catch(function () {})
+            : Promise.resolve();
+
+          applyPendingCp.finally(function () {
+            pendingCheckpointId = null;
+            cpScanBanner.classList.add('hidden');
+            window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(val));
+            startPolling(val);
+          });
         });
 
         switchTokenBtn.addEventListener('click', function () {
@@ -701,6 +1548,8 @@
           activeLang = null;
           lastSeenAlertSeq = null;
           lastSeenStatus = null;
+          clearSavedActiveToken();
+          resumeBanner.classList.add('hidden');
           dashView.classList.add('hidden');
           switchTokenBtn.classList.add('hidden');
           lookupView.classList.remove('hidden');
@@ -725,9 +1574,26 @@
           }
         });
 
+        langEnBtn.addEventListener('click', function () {
+          activeLang = 'en-IN';
+          updateLangButtons();
+          if (lastPayload) {
+            renderPatientPayload(lastPayload, false);
+            triggerVoiceAlert(lastPayload.patient, false, true);
+          }
+        });
+
         speakStatusBtn.addEventListener('click', function () {
           if (lastPayload) {
             triggerVoiceAlert(lastPayload.patient, true, true);
+          }
+        });
+
+        speakDirectionsBtn.addEventListener('click', function () {
+          if (lastPayload && lastPayload.patient) {
+            var dirText = buildDirectionsSpeech(lastPayload.patient);
+            var res = UI.speakAnnouncement(dirText, activeLang || lastPayload.patient.preferredLang);
+            UI.setText(voiceFeedbackLine, res.message);
           }
         });
 
@@ -752,9 +1618,11 @@
             .catch(function () {});
         });
 
-        // Boot from URL query params (?token=... and optional ?cp=...)
+        // Boot from QR URL query params (?token=... and/or ?cp=...)
         var initialToken = getQueryParam('token');
         var initialCp = getQueryParam('cp');
+        var savedToken = getSavedActiveToken();
+
         if (initialToken) {
           if (initialCp) {
             UI.apiFetch('/api/checkpoints/scan', {
@@ -770,6 +1638,41 @@
               });
           } else {
             startPolling(initialToken);
+          }
+        } else if (initialCp && savedToken) {
+          // Patient scanned a camp checkpoint QR while holding an active token on this phone
+          UI.apiFetch('/api/checkpoints/scan', {
+            method: 'POST',
+            body: JSON.stringify({
+              tokenIdentifier: savedToken,
+              checkpointNodeId: initialCp,
+            }),
+          })
+            .catch(function () {})
+            .finally(function () {
+              window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(savedToken));
+              startPolling(savedToken);
+            });
+        } else {
+          if (initialCp) {
+            pendingCheckpointId = initialCp;
+            UI.setText(
+              cpScanBanner,
+              'QR Checkpoint scanned (' + initialCp + '). Generate a new token or enter your existing token below to navigate from here.'
+            );
+            cpScanBanner.classList.remove('hidden');
+          }
+          if (savedToken) {
+            UI.setText(resumeText, 'Saved active token on this phone: ' + savedToken);
+            resumeBanner.classList.remove('hidden');
+            resumeBtn.addEventListener('click', function () {
+              window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(savedToken));
+              startPolling(savedToken);
+            });
+            dismissResumeBtn.addEventListener('click', function () {
+              clearSavedActiveToken();
+              resumeBanner.classList.add('hidden');
+            });
           }
         }
       })();

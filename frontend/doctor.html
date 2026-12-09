@@ -23,29 +23,68 @@
       </div>
     </header>
 
-    <!-- Doctor Login Screen -->
+    <!-- Doctor Login & Registration Screen -->
     <main id="doc-login-view" class="login-shell">
       <section class="card">
-        <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Doctor / Station Staff Sign In</h1>
-        <p style="margin: 0 0 18px; font-size: 14px; color: var(--ink-muted);">
-          Sign in to manage your booth queue, page patients, and trigger automatic next-patient alerts.
+        <div class="segmented" id="doc-auth-tabs" role="tablist" aria-label="Doctor authentication mode" style="margin-bottom: 16px; width: 100%; display: grid; grid-template-columns: 1fr 1fr;">
+          <button id="doc-tab-signin" type="button" class="active" role="tab" aria-selected="true">Sign In</button>
+          <button id="doc-tab-register" type="button" role="tab" aria-selected="false">Create Doctor Account</button>
+        </div>
+
+        <h1 id="doc-auth-heading" style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Doctor / Station Staff Sign In</h1>
+        <p id="doc-auth-subtitle" style="margin: 0 0 18px; font-size: 14px; color: var(--ink-muted);">
+          Sign in to manage your department booth queue, page patients, and trigger automatic next-patient alerts.
         </p>
+
         <div id="doc-login-error" class="banner banner-red hidden" role="alert"></div>
+        <div id="doc-register-success" class="banner banner-green hidden" role="status"></div>
+
         <form id="doc-login-form">
           <div class="field">
-            <label for="doc-username">Staff Username</label>
-            <input id="doc-username" type="text" class="input" autocomplete="username" placeholder="dr_vitals" required />
+            <label for="doc-username">Doctor ID / Username</label>
+            <input id="doc-username" type="text" class="input" autocomplete="username" placeholder="dr_gen" required />
           </div>
           <div class="field">
             <label for="doc-password">Password</label>
             <input id="doc-password" type="password" class="input" autocomplete="current-password" placeholder="Enter password" required />
           </div>
-          <button type="submit" class="btn btn-primary" style="width: 100%;">Sign In to Booth Queue</button>
+          <button id="doc-login-submit" type="submit" class="btn btn-primary" style="width: 100%;">Sign In to Booth Queue</button>
         </form>
+
+        <form id="doc-register-form" class="hidden">
+          <div class="field">
+            <label for="reg-doc-username">Choose Doctor ID / Username</label>
+            <input id="reg-doc-username" type="text" class="input" autocomplete="username" placeholder="e.g. dr_ananya" minlength="3" maxlength="32" required />
+          </div>
+          <div class="field">
+            <label for="reg-doc-name">Doctor Full Name</label>
+            <input id="reg-doc-name" type="text" class="input" placeholder="e.g. Dr. Ananya Rao" minlength="2" maxlength="80" required />
+          </div>
+          <div class="field">
+            <label for="reg-doc-dept">Medical Field / Department</label>
+            <select id="reg-doc-dept" class="select" required>
+              <option value="general">General Medicine</option>
+              <option value="vitals">Vitals &amp; Screening</option>
+              <option value="lab">Blood &amp; Diagnostic Lab</option>
+              <option value="eye">Eye &amp; Vision</option>
+              <option value="pharmacy">Pharmacy</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reg-doc-password">Create Password (min 6 characters)</label>
+            <input id="reg-doc-password" type="password" class="input" autocomplete="new-password" placeholder="Minimum 6 characters" minlength="6" maxlength="128" required />
+          </div>
+          <div class="field">
+            <label for="reg-doc-confirm">Confirm Password</label>
+            <input id="reg-doc-confirm" type="password" class="input" autocomplete="new-password" placeholder="Re-enter password" minlength="6" maxlength="128" required />
+          </div>
+          <button id="doc-register-submit" type="submit" class="btn btn-primary" style="width: 100%;">Create Doctor Account</button>
+        </form>
+
         <hr class="divider" />
         <div style="font-size: 12.5px; color: var(--ink-muted); line-height: 1.6;">
-          Seeded doctor accounts (password <span class="mono">doc123</span>):
-          <div class="mono" style="margin-top: 4px;">dr_vitals · dr_eye · dr_gen · dr_lab · dr_pharm</div>
+          New doctor accounts stay <span style="font-weight: 700;">Pending</span> until approved by the Camp Host on the Host Console.
+          <div class="mono" style="margin-top: 6px;">Seeded staff (pw: doc123): dr_vitals · dr_eye · dr_gen · dr_lab · dr_pharm</div>
         </div>
       </section>
     </main>
@@ -55,7 +94,10 @@
       <section class="card" style="margin-bottom: 20px;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
           <div>
-            <h1 id="doc-station-title" style="margin: 0; font-size: 22px; font-weight: 700;">Booth Queue</h1>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h1 id="doc-station-title" style="margin: 0; font-size: 22px; font-weight: 700;">Booth Queue</h1>
+              <span id="doc-dept-badge" class="mono hidden" style="font-size: 11.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--ink);"></span>
+            </div>
             <p id="doc-station-subtitle" class="section-subtitle"></p>
           </div>
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -112,14 +154,30 @@
     <script>
       (function () {
         var UI = window.CampUI;
+        var DEPT_LABELS = {
+          vitals: 'Vitals & Screening',
+          lab: 'Blood & Diagnostic Lab',
+          eye: 'Eye & Vision',
+          general: 'General Medicine',
+          pharmacy: 'Pharmacy',
+        };
         var loginView = UI.qs('#doc-login-view');
         var consoleView = UI.qs('#doc-console-view');
+        var tabSignin = UI.qs('#doc-tab-signin');
+        var tabRegister = UI.qs('#doc-tab-register');
+        var authHeading = UI.qs('#doc-auth-heading');
+        var authSubtitle = UI.qs('#doc-auth-subtitle');
         var loginForm = UI.qs('#doc-login-form');
+        var registerForm = UI.qs('#doc-register-form');
         var loginError = UI.qs('#doc-login-error');
+        var registerSuccess = UI.qs('#doc-register-success');
+        var loginSubmit = UI.qs('#doc-login-submit');
+        var registerSubmit = UI.qs('#doc-register-submit');
         var userLabel = UI.qs('#doc-user-label');
         var logoutBtn = UI.qs('#doc-logout-btn');
 
         var stationTitle = UI.qs('#doc-station-title');
+        var deptBadge = UI.qs('#doc-dept-badge');
         var stationSubtitle = UI.qs('#doc-station-subtitle');
         var stationSelect = UI.qs('#doc-station-select');
         var actionBanner = UI.qs('#doc-action-banner');
@@ -127,8 +185,54 @@
         var waitingCountLabel = UI.qs('#doc-waiting-count-label');
         var waitingBody = UI.qs('#doc-waiting-body');
 
-        var selectedStationId = null;
+        var selectedStationId = new URLSearchParams(window.location.search).get('station_id') || null;
         var pollTimer = null;
+        var isAdvancing = false;
+        var fetchSeq = 0;
+
+        function setAuthTab(mode) {
+          loginError.classList.add('hidden');
+          if (mode === 'register') {
+            registerSuccess.classList.add('hidden');
+            tabSignin.classList.remove('active');
+            tabSignin.setAttribute('aria-selected', 'false');
+            tabRegister.classList.add('active');
+            tabRegister.setAttribute('aria-selected', 'true');
+            loginForm.classList.add('hidden');
+            registerForm.classList.remove('hidden');
+            UI.setText(authHeading, 'Create Doctor Account');
+            UI.setText(authSubtitle, 'Register your Doctor ID and medical field. Host approval is required before signing in.');
+          } else {
+            tabRegister.classList.remove('active');
+            tabRegister.setAttribute('aria-selected', 'false');
+            tabSignin.classList.add('active');
+            tabSignin.setAttribute('aria-selected', 'true');
+            registerForm.classList.add('hidden');
+            loginForm.classList.remove('hidden');
+            UI.setText(authHeading, 'Doctor / Station Staff Sign In');
+            UI.setText(authSubtitle, 'Sign in to manage your department booth queue, page patients, and trigger automatic next-patient alerts.');
+          }
+        }
+
+        tabSignin.addEventListener('click', function () { setAuthTab('signin'); });
+        tabRegister.addEventListener('click', function () { setAuthTab('register'); });
+
+        function hideActionBanner() {
+          actionBanner.className = 'banner banner-green hidden';
+          UI.setText(actionBanner, '');
+        }
+
+        function showActionBanner(message, isError) {
+          actionBanner.className = isError ? 'banner banner-red' : 'banner banner-green';
+          UI.setText(actionBanner, message);
+        }
+
+        function setControlsDisabled(disabled) {
+          UI.qsa('.doc-action-btn').forEach(function (btn) {
+            btn.disabled = Boolean(disabled);
+          });
+          stationSelect.disabled = Boolean(disabled);
+        }
 
         function setAuthMode(session) {
           if (session && session.token && session.user && (session.user.role === 'doctor' || session.user.role === 'host')) {
@@ -137,10 +241,14 @@
             userLabel.classList.remove('hidden');
             logoutBtn.classList.remove('hidden');
             UI.setText(userLabel, session.user.displayName);
-            selectedStationId = session.user.stationId || selectedStationId;
+            if (!selectedStationId) {
+              selectedStationId = session.user.stationId || null;
+            }
             startPolling();
           } else {
             stopPolling();
+            hideActionBanner();
+            deptBadge.classList.add('hidden');
             loginView.classList.remove('hidden');
             consoleView.classList.add('hidden');
             userLabel.classList.add('hidden');
@@ -151,8 +259,10 @@
         loginForm.addEventListener('submit', function (e) {
           e.preventDefault();
           loginError.classList.add('hidden');
+          registerSuccess.classList.add('hidden');
           var username = UI.qs('#doc-username').value.trim();
           var password = UI.qs('#doc-password').value;
+          loginSubmit.disabled = true;
 
           UI.apiFetch('/api/auth/login', {
             method: 'POST',
@@ -161,11 +271,63 @@
             .then(function (data) {
               UI.saveSession('doctor', data);
               selectedStationId = data.user.stationId || null;
+              window.history.replaceState({}, '', '/doctor.html');
               setAuthMode(data);
             })
             .catch(function (err) {
               UI.setText(loginError, err.message);
               loginError.classList.remove('hidden');
+            })
+            .finally(function () {
+              loginSubmit.disabled = false;
+            });
+        });
+
+        registerForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          loginError.classList.add('hidden');
+          registerSuccess.classList.add('hidden');
+
+          var username = UI.qs('#reg-doc-username').value.trim();
+          var displayName = UI.qs('#reg-doc-name').value.trim();
+          var department = UI.qs('#reg-doc-dept').value;
+          var password = UI.qs('#reg-doc-password').value;
+          var confirm = UI.qs('#reg-doc-confirm').value;
+
+          if (password !== confirm) {
+            UI.setText(loginError, 'Passwords do not match.');
+            loginError.classList.remove('hidden');
+            return;
+          }
+
+          registerSubmit.disabled = true;
+          UI.apiFetch('/api/doctors/register', {
+            method: 'POST',
+            body: JSON.stringify({
+              username: username,
+              displayName: displayName,
+              department: department,
+              password: password,
+            }),
+          })
+            .then(function (data) {
+              registerForm.reset();
+              setAuthTab('signin');
+              UI.qs('#doc-username').value = data.doctor.username;
+              UI.setText(
+                registerSuccess,
+                'Created Doctor ID "' + data.doctor.username + '" for ' +
+                  (DEPT_LABELS[data.doctor.department] || data.doctor.department) +
+                  '. Status: Pending Host Approval — ask the Camp Host to approve it before signing in.'
+              );
+              registerSuccess.classList.remove('hidden');
+            })
+            .catch(function (err) {
+              UI.setText(loginError, err.message);
+              loginError.classList.remove('hidden');
+            })
+            .finally(function () {
+              registerSubmit.disabled = false;
             });
         });
 
@@ -175,17 +337,26 @@
             .finally(function () {
               UI.clearSession('doctor');
               selectedStationId = null;
+              window.history.replaceState({}, '', '/doctor.html');
               setAuthMode(null);
             });
         });
 
         stationSelect.addEventListener('change', function () {
-          selectedStationId = stationSelect.value;
-          fetchQueue();
+          selectedStationId = stationSelect.value || null;
+          if (selectedStationId) {
+            window.history.replaceState({}, '', '/doctor.html?station_id=' + encodeURIComponent(selectedStationId));
+          }
+          hideActionBanner();
+          fetchQueue(false);
         });
 
         function advanceToken(tokenId, action) {
-          actionBanner.classList.add('hidden');
+          if (isAdvancing) return;
+          isAdvancing = true;
+          setControlsDisabled(true);
+          hideActionBanner();
+
           UI.apiFetch('/api/tokens/' + encodeURIComponent(tokenId) + '/advance', {
             method: 'POST',
             body: JSON.stringify({ action: action }),
@@ -203,19 +374,29 @@
                 } else if (res.token.currentDepartment) {
                   msg += ' Routed to next department: ' + res.token.currentDepartment.toUpperCase() + '.';
                 }
+                if (res.emaUpdate) {
+                  msg +=
+                    ' Updated booth pace: ' +
+                    (Math.round((res.emaUpdate.newAvgServiceSec / 60) * 10) / 10) +
+                    'm/pt (last visit ' +
+                    res.emaUpdate.actualServiceSec +
+                    's).';
+                }
                 if (res.promotedNextToken) {
                   msg += ' Automatically called next patient: ' + res.promotedNextToken.tokenNumber + ' (' + res.promotedNextToken.patientName + ')!';
                 }
               }
               if (msg) {
-                UI.setText(actionBanner, msg);
-                actionBanner.classList.remove('hidden');
+                showActionBanner(msg, false);
               }
-              fetchQueue();
             })
             .catch(function (err) {
-              UI.setText(actionBanner, err.message);
-              actionBanner.className = 'banner banner-red';
+              showActionBanner(err.message || 'Unable to update patient status.', true);
+            })
+            .finally(function () {
+              isAdvancing = false;
+              setControlsDisabled(false);
+              fetchQueue();
             });
         }
 
@@ -228,7 +409,8 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-amber',
+                className: 'btn btn-amber doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Call / Page Patient',
                 onClick: function () { advanceToken(token.id, 'page'); },
               })
@@ -236,7 +418,8 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-primary',
+                className: 'btn btn-primary doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Start Consultation',
                 onClick: function () { advanceToken(token.id, 'start'); },
               })
@@ -245,7 +428,8 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-outline',
+                className: 'btn btn-outline doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Re-Page (2-Ring Alert)',
                 onClick: function () { advanceToken(token.id, 'page'); },
               })
@@ -253,7 +437,8 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-primary',
+                className: 'btn btn-primary doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Start Consultation',
                 onClick: function () { advanceToken(token.id, 'start'); },
               })
@@ -261,7 +446,8 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-green',
+                className: 'btn btn-green doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Done (Complete & Auto-Advance)',
                 onClick: function () { advanceToken(token.id, 'done'); },
               })
@@ -270,18 +456,20 @@
             controls.push(
               UI.el('button', {
                 type: 'button',
-                className: 'btn btn-green',
+                className: 'btn btn-green doc-action-btn',
+                disabled: isAdvancing,
                 text: 'Done (Complete & Auto-Advance)',
                 onClick: function () { advanceToken(token.id, 'done'); },
               })
             );
           }
 
-          return UI.el('div', {
-            style: 'padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-subtle);',
+          return UI.el('article', {
+            'data-token-id': token.id,
+            style: 'padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-subtle); min-width: 0;',
           }, [
             UI.el('div', { style: 'display: flex; justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap;' }, [
-              UI.el('div', null, [
+              UI.el('div', { style: 'min-width: 0;' }, [
                 UI.el('div', {
                   style: 'font-size: 12px; font-weight: 700; color: ' + (isPaging ? 'var(--amber-ink)' : isInService ? 'var(--blue-ink)' : 'var(--ink-muted)') + ';',
                   text: modeLabel,
@@ -289,7 +477,7 @@
                 UI.el('div', { className: 'token-badge-large', text: token.tokenNumber }),
                 UI.el('div', { style: 'font-size: 18px; font-weight: 700; margin-top: 2px;', text: token.patientName }),
               ]),
-              UI.el('div', { style: 'text-align: right; font-size: 13px; color: var(--ink-muted);' }, [
+              UI.el('div', { style: 'font-size: 13px; color: var(--ink-muted); min-width: 0; max-width: 100%; overflow-wrap: anywhere;' }, [
                 UI.el('div', { text: 'Lang: ' + token.preferredLang }),
                 token.buddyGroupId
                   ? UI.el('div', { style: 'font-weight: 700; color: var(--blue-ink);', text: 'Buddy Group: ' + token.buddyGroupId })
@@ -303,33 +491,70 @@
 
         function renderQueue(data) {
           UI.setText(stationTitle, data.station.name);
+          if (data.doctorDepartment) {
+            UI.setText(
+              deptBadge,
+              'FIELD: ' + (DEPT_LABELS[data.doctorDepartment] || data.doctorDepartment).toUpperCase() + ' ONLY'
+            );
+            deptBadge.classList.remove('hidden');
+          } else {
+            UI.setText(deptBadge, 'HOST VIEW: ALL FIELDS');
+            deptBadge.classList.remove('hidden');
+          }
+          var avgPaceMin = Math.round((data.station.avgServiceSec / 60) * 10) / 10;
           UI.setText(
             stationSubtitle,
-            data.station.doctorName + ' · ' + data.metrics.congestionLabel + ' · Est. Wait ' + data.metrics.estimatedWaitMinutes + ' min'
+            data.station.doctorName +
+              ' · ' +
+              data.metrics.congestionLabel +
+              ' · Avg ' +
+              avgPaceMin +
+              'm/pt · Est. Wait ' +
+              data.metrics.estimatedWaitMinutes +
+              ' min'
           );
 
-          // Populate station dropdown cleanly
-          UI.clear(stationSelect);
-          data.stations.forEach(function (st) {
-            var opt = UI.el('option', { value: st.id, text: st.name + ' (' + st.department.toUpperCase() + ')' });
-            if (st.id === data.station.id) opt.selected = true;
-            stationSelect.appendChild(opt);
-          });
+          // Sync station selector options cleanly without overriding user selection
+          var currentOptIds = Array.prototype.map.call(stationSelect.options, function (o) { return o.value; });
+          var incomingIds = data.stations.map(function (st) { return st.id; });
+          var listChanged =
+            currentOptIds.length !== incomingIds.length ||
+            currentOptIds.some(function (id, idx) { return id !== incomingIds[idx]; });
 
-          UI.clear(currentStage);
-          if (data.activeToken) {
-            currentStage.appendChild(renderStageCard(data.activeToken, 'IN CONSULTATION'));
-          }
-          if (data.pagingTokens && data.pagingTokens.length > 0) {
-            data.pagingTokens.forEach(function (pt, idx) {
-              var wrap = renderStageCard(pt, 'CALLED / PROCEEDING TO BOOTH');
-              if (data.activeToken || idx > 0) wrap.style.marginTop = '12px';
-              currentStage.appendChild(wrap);
+          if (listChanged) {
+            UI.clear(stationSelect);
+            data.stations.forEach(function (st) {
+              stationSelect.appendChild(
+                UI.el('option', { value: st.id, text: st.name + ' (' + st.department.toUpperCase() + ')' })
+              );
             });
           }
-          if (!data.activeToken && (!data.pagingTokens || data.pagingTokens.length === 0)) {
-            if (data.waitingTokens && data.waitingTokens.length > 0) {
-              currentStage.appendChild(renderStageCard(data.waitingTokens[0], 'NEXT WAITING IN LINE'));
+          stationSelect.value = data.station.id;
+          stationSelect.disabled = isAdvancing;
+
+          // Render every individual patient in their own standalone card (never bundled)
+          UI.clear(currentStage);
+          currentStage.style.display = 'flex';
+          currentStage.style.flexDirection = 'column';
+          currentStage.style.gap = '12px';
+
+          var activeList = Array.isArray(data.activeTokens)
+            ? data.activeTokens
+            : (data.activeToken ? [data.activeToken] : []);
+          var pagingList = Array.isArray(data.pagingTokens) ? data.pagingTokens : [];
+          var waitingList = Array.isArray(data.waitingTokens) ? data.waitingTokens : [];
+
+          activeList.forEach(function (actTok) {
+            currentStage.appendChild(renderStageCard(actTok, 'IN CONSULTATION'));
+          });
+
+          pagingList.forEach(function (pt) {
+            currentStage.appendChild(renderStageCard(pt, 'CALLED / PROCEEDING TO BOOTH'));
+          });
+
+          if (activeList.length === 0 && pagingList.length === 0) {
+            if (waitingList.length > 0) {
+              currentStage.appendChild(renderStageCard(waitingList[0], 'NEXT WAITING IN LINE'));
             } else {
               currentStage.appendChild(
                 UI.el('div', {
@@ -340,28 +565,29 @@
             }
           }
 
-          UI.setText(waitingCountLabel, data.waitingTokens.length + ' patient(s) waiting');
+          UI.setText(waitingCountLabel, waitingList.length + ' patient(s) waiting');
           UI.clear(waitingBody);
-          if (data.waitingTokens.length === 0) {
+          if (waitingList.length === 0) {
             waitingBody.appendChild(
               UI.el('tr', null, UI.el('td', { colspan: 6, style: 'color: var(--ink-muted);', text: 'Queue is clear.' }))
             );
           } else {
-            data.waitingTokens.forEach(function (t, idx) {
+            waitingList.forEach(function (t, idx) {
               waitingBody.appendChild(
-                UI.el('tr', null, [
+                UI.el('tr', { 'data-token-id': t.id }, [
                   UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: '#' + (idx + 1) }),
                   UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: t.tokenNumber }),
                   UI.el('td', { text: t.patientName }),
                   UI.el('td', {
                     className: t.buddyGroupId ? 'status-text-blue' : '',
-                    text: t.buddyGroupId || 'Single',
+                    text: t.buddyGroupId ? 'Buddy Group: ' + t.buddyGroupId : 'Single',
                   }),
                   UI.el('td', { className: 'mono', text: t.preferredLang }),
                   UI.el('td', null, [
                     UI.el('button', {
                       type: 'button',
-                      className: 'btn btn-outline btn-sm',
+                      className: 'btn btn-outline btn-sm doc-action-btn',
+                      disabled: isAdvancing,
                       text: 'Call Now',
                       onClick: function () { advanceToken(t.id, 'page'); },
                     }),
@@ -372,11 +598,32 @@
           }
         }
 
-        function fetchQueue() {
-          var url = '/api/doctor/queue' + (selectedStationId ? '?station_id=' + encodeURIComponent(selectedStationId) : '');
+        function fetchQueue(didFallback) {
+          var targetStation = selectedStationId;
+          var mySeq = ++fetchSeq;
+          var url = '/api/doctor/queue' + (targetStation ? '?station_id=' + encodeURIComponent(targetStation) : '');
           UI.apiFetch(url, null, 'doctor')
-            .then(renderQueue)
+            .then(function (data) {
+              if (mySeq !== fetchSeq) return;
+              if (selectedStationId && data.station && data.station.id !== selectedStationId) {
+                return;
+              }
+              if (!selectedStationId && data.station) {
+                selectedStationId = data.station.id;
+              }
+              renderQueue(data);
+            })
             .catch(function (err) {
+              if (err.status === 403 && !didFallback && targetStation) {
+                var sess = UI.getSession('doctor');
+                if (sess && sess.user && sess.user.role === 'doctor') {
+                  selectedStationId = null;
+                  window.history.replaceState({}, '', '/doctor.html');
+                  showActionBanner(err.message || 'Redirected to your registered field booth.', true);
+                  fetchQueue(true);
+                  return;
+                }
+              }
               if (err.status === 401 || err.status === 403) {
                 UI.clearSession('doctor');
                 setAuthMode(null);
@@ -386,8 +633,12 @@
 
         function startPolling() {
           stopPolling();
-          fetchQueue();
-          pollTimer = setInterval(fetchQueue, 3000);
+          fetchQueue(false);
+          pollTimer = setInterval(function () {
+            if (!isAdvancing) {
+              fetchQueue(false);
+            }
+          }, 3000);
         }
 
         function stopPolling() {

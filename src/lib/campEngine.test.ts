@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   aStarPath,
   buildPatientView,
+  calculateEmaServiceSec,
+  calculateTokenWait,
   chooseBestStation,
   computeBoothMetrics,
   detectCorridorWarnings,
@@ -160,7 +162,7 @@ test('detectCorridorWarnings flags two connected red booths (>25m wait)', () => 
   assert.ok(warnings[0].message.includes('General Booth 1'));
 });
 
-test('buildPatientView outputs all 7 required fields and bilingual Hindi/Kannada scripts', () => {
+test('buildPatientView outputs all 7 required fields and trilingual Hindi/Kannada/English scripts', () => {
   const t1 = makeToken('t1', 'C-101', 'st_vit_1', 'paging', 1);
   const t2 = makeToken('t2', 'C-102', 'st_vit_1', 'waiting', 2);
   const view = buildPatientView(t1, [t1, t2], TEST_STATIONS, TEST_NODES, TEST_EDGES);
@@ -173,6 +175,104 @@ test('buildPatientView outputs all 7 required fields and bilingual Hindi/Kannada
   assert.equal(view.statusLabel, 'Called / Proceed to Booth');
   assert.equal(view.nextStationName, 'Vitals Booth 1');
   assert.equal(view.navigation.distanceMeters, 30);
+  assert.equal(view.navigation.walkingSeconds, 27);
+  assert.equal(view.estimatedWaitText, '0 min (Your Turn Now)');
   assert.ok(view.speechHi.includes('C-101'));
   assert.ok(view.speechKn.includes('C-101'));
+  assert.ok(view.speechEn.includes('C-101'));
+  assert.ok(view.speechEn.includes('Vitals Booth 1'));
+});
+
+test('calculateTokenWait follows k * avg_service_sec + rem_sec, ceil minutes, 0 min for paging/empty front, and 1.1 m/s walk ETA', () => {
+  // Waiting with k = 0 and no active in_service => 0 min (Your Turn Now)
+  const frontFree = calculateTokenWait({
+    status: 'waiting',
+    queueAheadCount: 0,
+    hasInService: false,
+    avgServiceSec: 240,
+    distanceMeters: 22,
+  });
+  assert.equal(frontFree.estimatedWaitSec, 0);
+  assert.equal(frontFree.estimatedWaitMinutes, 0);
+  assert.equal(frontFree.estimatedWaitText, '0 min (Your Turn Now)');
+  assert.equal(frontFree.walkSec, 20);
+  assert.equal(frontFree.totalEtaMinutes, 1);
+
+  // Waiting with k = 0 and 1 token in_service => rem_sec = 0.5 * 250 = 125s => ceil(125/60) = 3 min
+  const frontBusy = calculateTokenWait({
+    status: 'waiting',
+    queueAheadCount: 0,
+    hasInService: true,
+    avgServiceSec: 250,
+    distanceMeters: 33,
+  });
+  assert.equal(frontBusy.estimatedWaitSec, 125);
+  assert.equal(frontBusy.estimatedWaitMinutes, 3);
+  assert.equal(frontBusy.estimatedWaitText, '3 min');
+  assert.equal(frontBusy.walkSec, 30);
+  assert.equal(frontBusy.totalEtaMinutes, 3); // ceil((125 + 30) / 60) = 3
+
+  // Waiting with k = 2 and active in_service => (2 * 240) + 120 = 600s => 10 min
+  const thirdInLine = calculateTokenWait({
+    status: 'waiting',
+    queueAheadCount: 2,
+    hasInService: true,
+    avgServiceSec: 240,
+    distanceMeters: 44,
+  });
+  assert.equal(thirdInLine.estimatedWaitSec, 600);
+  assert.equal(thirdInLine.estimatedWaitMinutes, 10);
+  assert.equal(thirdInLine.walkSec, 40);
+  assert.equal(thirdInLine.totalEtaMinutes, 11); // ceil(640 / 60) = 11
+
+  // Paging token => always 0 min (Your Turn Now)
+  const paged = calculateTokenWait({
+    status: 'paging',
+    queueAheadCount: 0,
+    hasInService: false,
+    avgServiceSec: 240,
+    distanceMeters: 11,
+  });
+  assert.equal(paged.estimatedWaitSec, 0);
+  assert.equal(paged.estimatedWaitText, '0 min (Your Turn Now)');
+  assert.equal(paged.walkSec, 10);
+  assert.equal(paged.totalEtaMinutes, 1);
+});
+
+test('calculateEmaServiceSec applies alpha=0.25 with [15, 3600] clamping', () => {
+  // old_avg = 240, actual = 360s -> 0.25 * 360 + 0.75 * 240 = 90 + 180 = 270
+  const normal = calculateEmaServiceSec(
+    240,
+    '2026-12-09T10:00:00.000Z',
+    '2026-12-09T10:06:00.000Z',
+    0.25
+  );
+  assert.equal(normal.updated, true);
+  assert.equal(normal.actualSec, 360);
+  assert.equal(normal.newAvgSec, 270);
+
+  // Instant 2s click clamps actualSec to 15s -> 0.25 * 15 + 0.75 * 240 = 183.75 -> 184
+  const instant = calculateEmaServiceSec(
+    240,
+    '2026-12-09T10:00:00.000Z',
+    '2026-12-09T10:00:02.000Z',
+    0.25
+  );
+  assert.equal(instant.actualSec, 15);
+  assert.equal(instant.newAvgSec, 184);
+
+  // Idle 3h gap clamps actualSec to 3600s -> 0.25 * 3600 + 0.75 * 240 = 900 + 180 = 1080
+  const idle = calculateEmaServiceSec(
+    240,
+    '2026-12-09T10:00:00.000Z',
+    '2026-12-09T13:00:00.000Z',
+    0.25
+  );
+  assert.equal(idle.actualSec, 3600);
+  assert.equal(idle.newAvgSec, 1080);
+
+  // Missing startedAt skips update safely
+  const missing = calculateEmaServiceSec(240, null, '2026-12-09T10:05:00.000Z', 0.25);
+  assert.equal(missing.updated, false);
+  assert.equal(missing.newAvgSec, 240);
 });

@@ -12,6 +12,8 @@ import {
   type TokenStatus,
 } from '../lib/campEngine';
 
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface UserRecord {
   id: string;
   username: string;
@@ -19,6 +21,20 @@ export interface UserRecord {
   role: 'host' | 'doctor';
   displayName: string;
   stationId: string | null;
+  department: Department | null;
+  approvalStatus: ApprovalStatus;
+  createdAt: string;
+}
+
+export interface DoctorAccountSummary {
+  id: string;
+  username: string;
+  role: 'doctor';
+  displayName: string;
+  stationId: string | null;
+  department: Department;
+  approvalStatus: ApprovalStatus;
+  createdAt: string;
 }
 
 export interface GsmLogRecord {
@@ -40,6 +56,7 @@ export interface AuthSession {
   role: 'host' | 'doctor';
   displayName: string;
   stationId: string | null;
+  department: Department | null;
   expiresAt: string;
 }
 
@@ -82,7 +99,10 @@ export class CampDatabase {
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('host', 'doctor')),
         display_name TEXT NOT NULL,
-        station_id TEXT
+        station_id TEXT,
+        department TEXT CHECK (department IN ('vitals', 'lab', 'eye', 'general', 'pharmacy') OR department IS NULL),
+        approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected')),
+        created_at TEXT NOT NULL DEFAULT ''
       );
 
       CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -134,7 +154,7 @@ export class CampDatabase {
         patient_name TEXT NOT NULL,
         age INTEGER,
         phone TEXT,
-        preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN')),
+        preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN', 'en-IN')),
         buddy_group_id TEXT,
         required_stations_json TEXT NOT NULL,
         completed_stations_json TEXT NOT NULL,
@@ -142,6 +162,7 @@ export class CampDatabase {
         assigned_station_id TEXT,
         status TEXT NOT NULL CHECK (status IN ('waiting', 'paging', 'in_service', 'completed')),
         last_checkpoint_node_id TEXT NOT NULL,
+        started_at TEXT,
         auto_notified_next INTEGER NOT NULL DEFAULT 0,
         next_alert_seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -157,12 +178,114 @@ export class CampDatabase {
         phone TEXT NOT NULL,
         rings INTEGER NOT NULL,
         channel TEXT NOT NULL,
-        lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN')),
+        lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN', 'en-IN')),
         message TEXT NOT NULL,
         created_at TEXT NOT NULL,
         FOREIGN KEY (token_id) REFERENCES tokens(id) ON DELETE SET NULL
       );
     `);
+
+    const tokensMeta = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tokens'")
+      .get() as { sql?: string } | undefined;
+    if (tokensMeta?.sql && !tokensMeta.sql.includes("'en-IN'")) {
+      this.db.exec('PRAGMA foreign_keys = OFF;');
+      this.db.exec(`
+        BEGIN;
+        CREATE TABLE tokens_migrated (
+          id TEXT PRIMARY KEY,
+          token_number TEXT UNIQUE NOT NULL,
+          patient_name TEXT NOT NULL,
+          age INTEGER,
+          phone TEXT,
+          preferred_lang TEXT NOT NULL CHECK (preferred_lang IN ('hi-IN', 'kn-IN', 'en-IN')),
+          buddy_group_id TEXT,
+          required_stations_json TEXT NOT NULL,
+          completed_stations_json TEXT NOT NULL,
+          current_department TEXT,
+          assigned_station_id TEXT,
+          status TEXT NOT NULL CHECK (status IN ('waiting', 'paging', 'in_service', 'completed')),
+          last_checkpoint_node_id TEXT NOT NULL,
+          started_at TEXT,
+          auto_notified_next INTEGER NOT NULL DEFAULT 0,
+          next_alert_seq INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (assigned_station_id) REFERENCES stations(id) ON DELETE SET NULL,
+          FOREIGN KEY (last_checkpoint_node_id) REFERENCES map_nodes(id)
+        );
+        INSERT INTO tokens_migrated SELECT
+          id, token_number, patient_name, age, phone, preferred_lang, buddy_group_id,
+          required_stations_json, completed_stations_json, current_department, assigned_station_id,
+          status, last_checkpoint_node_id, NULL, auto_notified_next, next_alert_seq, created_at, updated_at
+        FROM tokens;
+        DROP TABLE tokens;
+        ALTER TABLE tokens_migrated RENAME TO tokens;
+        COMMIT;
+      `);
+      this.db.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    const logsMeta = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gsm_logs'")
+      .get() as { sql?: string } | undefined;
+    if (logsMeta?.sql && !logsMeta.sql.includes("'en-IN'")) {
+      this.db.exec('PRAGMA foreign_keys = OFF;');
+      this.db.exec(`
+        BEGIN;
+        CREATE TABLE gsm_logs_migrated (
+          id TEXT PRIMARY KEY,
+          token_id TEXT,
+          token_number TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          rings INTEGER NOT NULL,
+          channel TEXT NOT NULL,
+          lang TEXT NOT NULL CHECK (lang IN ('hi-IN', 'kn-IN', 'en-IN')),
+          message TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (token_id) REFERENCES tokens(id) ON DELETE SET NULL
+        );
+        INSERT INTO gsm_logs_migrated SELECT * FROM gsm_logs;
+        DROP TABLE gsm_logs;
+        ALTER TABLE gsm_logs_migrated RENAME TO gsm_logs;
+        COMMIT;
+      `);
+      this.db.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    const userCols = this.db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+    const colSet = new Set(userCols.map((c) => c.name));
+    if (!colSet.has('department')) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN department TEXT CHECK (department IN ('vitals', 'lab', 'eye', 'general', 'pharmacy') OR department IS NULL);"
+      );
+    }
+    if (!colSet.has('approval_status')) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved' CHECK (approval_status IN ('pending', 'approved', 'rejected'));"
+      );
+    }
+    if (!colSet.has('created_at')) {
+      this.db.exec("ALTER TABLE users ADD COLUMN created_at TEXT NOT NULL DEFAULT '';");
+    }
+    // Backfill department for any pre-existing doctor rows missing department
+    this.db.exec(`
+      UPDATE users
+      SET department = (SELECT s.department FROM stations s WHERE s.id = users.station_id)
+      WHERE role = 'doctor' AND department IS NULL AND station_id IS NOT NULL;
+    `);
+    this.db
+      .prepare("UPDATE users SET created_at = ? WHERE created_at = ''")
+      .run(new Date().toISOString());
+
+    const tokenCols = this.db.prepare('PRAGMA table_info(tokens)').all() as Array<{ name: string }>;
+    const tokenColSet = new Set(tokenCols.map((c) => c.name));
+    if (!tokenColSet.has('started_at')) {
+      this.db.exec('ALTER TABLE tokens ADD COLUMN started_at TEXT;');
+    }
+    this.db.exec(
+      "UPDATE tokens SET started_at = updated_at WHERE status = 'in_service' AND started_at IS NULL;"
+    );
   }
 
   private seedIfEmpty(): void {
@@ -232,21 +355,30 @@ export class CampDatabase {
       insertStation.run(s.id, s.name, s.department, s.nodeId, s.avgServiceSec, s.isOpen ? 1 : 0, s.doctorName);
     }
 
-    const seedUsers: Array<{ id: string; username: string; password: string; role: 'host' | 'doctor'; displayName: string; stationId: string | null }> = [
-      { id: 'u_host', username: 'host', password: process.env.HOST_INITIAL_PASSWORD || 'camp123', role: 'host', displayName: 'Priya Nair (Camp Organizer)', stationId: null },
-      { id: 'u_dr_vitals', username: 'dr_vitals', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Kavita Rao', stationId: 'st_vitals_1' },
-      { id: 'u_dr_eye', username: 'dr_eye', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Raghavendra Joshi', stationId: 'st_eye_1' },
-      { id: 'u_dr_gen', username: 'dr_gen', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Anand Kulkarni', stationId: 'st_gen_1' },
-      { id: 'u_dr_lab', username: 'dr_lab', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Meera Deshmukh', stationId: 'st_lab_1' },
-      { id: 'u_dr_pharm', username: 'dr_pharm', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Pharmacist Ramesh Gowda', stationId: 'st_pharm_1' },
+    const seedUsers: Array<{
+      id: string;
+      username: string;
+      password: string;
+      role: 'host' | 'doctor';
+      displayName: string;
+      stationId: string | null;
+      department: Department | null;
+    }> = [
+      { id: 'u_host', username: 'host', password: process.env.HOST_INITIAL_PASSWORD || 'camp123', role: 'host', displayName: 'Priya Nair (Camp Organizer)', stationId: null, department: null },
+      { id: 'u_dr_vitals', username: 'dr_vitals', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Kavita Rao', stationId: 'st_vitals_1', department: 'vitals' },
+      { id: 'u_dr_eye', username: 'dr_eye', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Raghavendra Joshi', stationId: 'st_eye_1', department: 'eye' },
+      { id: 'u_dr_gen', username: 'dr_gen', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Anand Kulkarni', stationId: 'st_gen_1', department: 'general' },
+      { id: 'u_dr_lab', username: 'dr_lab', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Dr. Meera Deshmukh', stationId: 'st_lab_1', department: 'lab' },
+      { id: 'u_dr_pharm', username: 'dr_pharm', password: process.env.DOCTOR_INITIAL_PASSWORD || 'doc123', role: 'doctor', displayName: 'Pharmacist Ramesh Gowda', stationId: 'st_pharm_1', department: 'pharmacy' },
     ];
 
+    const seedCreatedAt = new Date().toISOString();
     const insertUser = this.db.prepare(`
-      INSERT INTO users (id, username, password_hash, role, display_name, station_id)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO users (id, username, password_hash, role, display_name, station_id, department, approval_status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?)
     `);
     for (const u of seedUsers) {
-      insertUser.run(u.id, u.username, hashPassword(u.password), u.role, u.displayName, u.stationId);
+      insertUser.run(u.id, u.username, hashPassword(u.password), u.role, u.displayName, u.stationId, u.department, seedCreatedAt);
     }
 
     const baseTime = Date.UTC(2026, 11, 9, 9, 0, 0);
@@ -306,8 +438,8 @@ export class CampDatabase {
       INSERT INTO tokens (
         id, token_number, patient_name, age, phone, preferred_lang, buddy_group_id,
         required_stations_json, completed_stations_json, current_department, assigned_station_id,
-        status, last_checkpoint_node_id, auto_notified_next, next_alert_seq, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        status, last_checkpoint_node_id, started_at, auto_notified_next, next_alert_seq, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const t of seedTokens) {
@@ -326,6 +458,7 @@ export class CampDatabase {
         t.assignedStationId,
         t.status,
         t.lastCheckpointNodeId,
+        t.status === 'in_service' ? ts : null,
         t.status === 'paging' ? 1 : 0,
         t.status === 'paging' ? 1 : 0,
         ts,
@@ -407,6 +540,7 @@ export class CampDatabase {
       assignedStationId: r.assigned_station_id ? String(r.assigned_station_id) : null,
       status: String(r.status) as TokenStatus,
       lastCheckpointNodeId: String(r.last_checkpoint_node_id),
+      startedAt: r.started_at ? String(r.started_at) : null,
       autoNotifiedNext: Boolean(r.auto_notified_next),
       nextAlertSeq: Number(r.next_alert_seq ?? 0),
       createdAt: String(r.created_at),
@@ -498,22 +632,167 @@ export class CampDatabase {
     }));
   }
 
-  public authenticateUser(username: string, password: string): {
-    token: string;
-    user: { id: string; username: string; role: 'host' | 'doctor'; displayName: string; stationId: string | null };
-  } | null {
+  private mapDoctorSummary(r: Record<string, unknown>): DoctorAccountSummary {
+    return {
+      id: String(r.id),
+      username: String(r.username),
+      role: 'doctor',
+      displayName: String(r.display_name),
+      stationId: r.station_id ? String(r.station_id) : null,
+      department: (r.department ? String(r.department) : 'general') as Department,
+      approvalStatus: (r.approval_status ? String(r.approval_status) : 'approved') as ApprovalStatus,
+      createdAt: String(r.created_at || ''),
+    };
+  }
+
+  public registerDoctorAccount(input: {
+    username: string;
+    password: string;
+    displayName: string;
+    department: Department;
+    stationId?: string | null;
+  }): { ok: true; doctor: DoctorAccountSummary } | { ok: false; error: string; status: number } {
+    const cleanUsername = input.username.trim();
+    const existing = this.db
+      .prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1')
+      .get(cleanUsername) as { id: string } | undefined;
+    if (existing) {
+      return { ok: false, error: 'That Doctor ID / username is already taken.', status: 409 };
+    }
+
+    const deptStations = this.getStations().filter((s) => s.department === input.department);
+    let assignedStationId: string | null = deptStations[0]?.id ?? null;
+    if (input.stationId) {
+      const requested = deptStations.find((s) => s.id === input.stationId);
+      if (!requested) {
+        return {
+          ok: false,
+          error: 'Selected booth does not belong to the chosen department.',
+          status: 400,
+        };
+      }
+      assignedStationId = requested.id;
+    }
+
+    const id = `u_dr_${crypto.randomUUID().slice(0, 8)}`;
+    const createdAt = new Date().toISOString();
+    const passwordHash = hashPassword(input.password);
+
+    this.db
+      .prepare(
+        `INSERT INTO users (id, username, password_hash, role, display_name, station_id, department, approval_status, created_at)
+         VALUES (?, ?, ?, 'doctor', ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        id,
+        cleanUsername,
+        passwordHash,
+        input.displayName.trim(),
+        assignedStationId,
+        input.department,
+        createdAt
+      );
+
+    const row = this.db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(id) as Record<string, unknown>;
+    return { ok: true, doctor: this.mapDoctorSummary(row) };
+  }
+
+  public listDoctors(): DoctorAccountSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM users
+         WHERE role = 'doctor'
+         ORDER BY
+           CASE approval_status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END ASC,
+           created_at DESC,
+           username ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapDoctorSummary(r));
+  }
+
+  public updateDoctorByHost(
+    userId: string,
+    updates: { approvalStatus?: ApprovalStatus; stationId?: string | null }
+  ): { ok: true; doctor: DoctorAccountSummary } | { ok: false; error: string; status: number } {
     const row = this.db
-      .prepare('SELECT * FROM users WHERE username = ? LIMIT 1')
+      .prepare("SELECT * FROM users WHERE id = ? AND role = 'doctor' LIMIT 1")
+      .get(userId) as Record<string, unknown> | undefined;
+    if (!row) {
+      return { ok: false, error: 'Doctor account not found.', status: 404 };
+    }
+
+    const current = this.mapDoctorSummary(row);
+    const nextStatus = updates.approvalStatus ?? current.approvalStatus;
+    let nextStationId = current.stationId;
+
+    if (updates.stationId !== undefined) {
+      if (updates.stationId === null || updates.stationId === '') {
+        nextStationId = null;
+      } else {
+        const st = this.getStations().find((s) => s.id === updates.stationId);
+        if (!st || st.department !== current.department) {
+          return {
+            ok: false,
+            error: `Assigned booth must belong to the ${current.department.toUpperCase()} department.`,
+            status: 400,
+          };
+        }
+        nextStationId = st.id;
+      }
+    }
+
+    this.db
+      .prepare('UPDATE users SET approval_status = ?, station_id = ? WHERE id = ?')
+      .run(nextStatus, nextStationId, userId);
+
+    if (nextStatus !== 'approved') {
+      this.db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+    } else if (updates.stationId !== undefined) {
+      this.db.prepare('UPDATE auth_sessions SET station_id = ? WHERE user_id = ?').run(nextStationId, userId);
+    }
+
+    const updated = this.db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(userId) as Record<string, unknown>;
+    return { ok: true, doctor: this.mapDoctorSummary(updated) };
+  }
+
+  public authenticateUserDetailed(username: string, password: string):
+    | {
+        ok: true;
+        token: string;
+        user: {
+          id: string;
+          username: string;
+          role: 'host' | 'doctor';
+          displayName: string;
+          stationId: string | null;
+          department: Department | null;
+          approvalStatus: ApprovalStatus;
+        };
+      }
+    | { ok: false; reason: 'invalid' | 'pending' | 'rejected' } {
+    const row = this.db
+      .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1')
       .get(username.trim()) as Record<string, unknown> | undefined;
-    if (!row) return null;
+    if (!row) return { ok: false, reason: 'invalid' };
 
     const storedHash = String(row.password_hash);
-    if (!verifyPassword(password, storedHash)) return null;
+    if (!verifyPassword(password, storedHash)) return { ok: false, reason: 'invalid' };
+
+    const approvalStatus = (row.approval_status ? String(row.approval_status) : 'approved') as ApprovalStatus;
+    if (approvalStatus === 'pending') return { ok: false, reason: 'pending' };
+    if (approvalStatus === 'rejected') return { ok: false, reason: 'rejected' };
 
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashSessionToken(rawToken);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString();
+
+    const stationId = row.station_id ? String(row.station_id) : null;
+    let department = row.department ? (String(row.department) as Department) : null;
+    if (String(row.role) === 'doctor' && !department && stationId) {
+      department = this.getStations().find((s) => s.id === stationId)?.department ?? null;
+    }
 
     this.db
       .prepare(
@@ -524,21 +803,40 @@ export class CampDatabase {
         tokenHash,
         String(row.id),
         String(row.role),
-        row.station_id ? String(row.station_id) : null,
+        stationId,
         expiresAt,
         now.toISOString()
       );
 
     return {
+      ok: true,
       token: rawToken,
       user: {
         id: String(row.id),
         username: String(row.username),
         role: String(row.role) as 'host' | 'doctor',
         displayName: String(row.display_name),
-        stationId: row.station_id ? String(row.station_id) : null,
+        stationId,
+        department,
+        approvalStatus,
       },
     };
+  }
+
+  public authenticateUser(username: string, password: string): {
+    token: string;
+    user: {
+      id: string;
+      username: string;
+      role: 'host' | 'doctor';
+      displayName: string;
+      stationId: string | null;
+      department: Department | null;
+      approvalStatus: ApprovalStatus;
+    };
+  } | null {
+    const res = this.authenticateUserDetailed(username, password);
+    return res.ok ? { token: res.token, user: res.user } : null;
   }
 
   public getSessionByRawToken(rawToken: string): AuthSession | null {
@@ -546,7 +844,7 @@ export class CampDatabase {
     const tokenHash = hashSessionToken(rawToken);
     const row = this.db
       .prepare(
-        `SELECT s.token_hash, s.user_id, s.role, s.station_id, s.expires_at, u.username, u.display_name
+        `SELECT s.token_hash, s.user_id, s.role, s.station_id, s.expires_at, u.username, u.display_name, u.department, u.approval_status
          FROM auth_sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? LIMIT 1`
@@ -554,9 +852,20 @@ export class CampDatabase {
       .get(tokenHash) as Record<string, unknown> | undefined;
     if (!row) return null;
 
+    if (String(row.approval_status || 'approved') !== 'approved') {
+      this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
+
     if (new Date(String(row.expires_at)).getTime() < Date.now()) {
       this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
       return null;
+    }
+
+    const stationId = row.station_id ? String(row.station_id) : null;
+    let department = row.department ? (String(row.department) as Department) : null;
+    if (String(row.role) === 'doctor' && !department && stationId) {
+      department = this.getStations().find((s) => s.id === stationId)?.department ?? null;
     }
 
     return {
@@ -565,7 +874,8 @@ export class CampDatabase {
       username: String(row.username),
       role: String(row.role) as 'host' | 'doctor',
       displayName: String(row.display_name),
-      stationId: row.station_id ? String(row.station_id) : null,
+      stationId,
+      department,
       expiresAt: String(row.expires_at),
     };
   }

@@ -1,6 +1,6 @@
 export type Department = 'vitals' | 'lab' | 'eye' | 'general' | 'pharmacy';
 export type TokenStatus = 'waiting' | 'paging' | 'in_service' | 'completed';
-export type SpeechLang = 'hi-IN' | 'kn-IN';
+export type SpeechLang = 'hi-IN' | 'kn-IN' | 'en-IN';
 export type NodeType = 'entry' | 'checkpoint' | 'booth';
 export type CongestionLevel = 'green' | 'amber' | 'red';
 
@@ -79,6 +79,7 @@ export interface Token {
   assignedStationId: string | null;
   status: TokenStatus;
   lastCheckpointNodeId: string;
+  startedAt?: string | null;
   autoNotifiedNext: boolean;
   nextAlertSeq: number;
   createdAt: string;
@@ -147,7 +148,11 @@ export interface PatientView {
   buddyMembers: Array<{ tokenId: string; tokenNumber: string; patientName: string }>;
   queuePosition: number | null;
   queuePositionText: string;
+  estimatedWaitSec: number;
   estimatedWaitMinutes: number;
+  estimatedWaitText: string;
+  walkSec: number;
+  totalEtaMinutes: number;
   assignedDepartment: Department | null;
   assignedDepartmentLabel: string;
   status: TokenStatus;
@@ -175,6 +180,7 @@ export interface PatientView {
   nextAlertSeq: number;
   speechHi: string;
   speechKn: string;
+  speechEn: string;
   updatedAt: string;
 }
 
@@ -253,7 +259,7 @@ export function aStarPath(
           pathIds.unshift(step);
         }
         const distanceMeters = Math.round(gScore.get(goalId) ?? 0);
-        const walkingSeconds = Math.round(distanceMeters * 1.1);
+        const walkingSeconds = Math.round(distanceMeters / 1.1);
         const landmarkCues: string[] = [];
         for (const id of pathIds) {
           const n = nodeMap.get(id);
@@ -285,9 +291,93 @@ export function aStarPath(
   return {
     pathIds: [startId, goalId],
     distanceMeters: fallbackMeters,
-    walkingSeconds: Math.round(fallbackMeters * 1.2),
+    walkingSeconds: Math.round(fallbackMeters / 1.1),
     landmarkCues: [startNode.landmarkCue, goalNode.landmarkCue].filter(Boolean),
   };
+}
+
+export function calculateTokenWait(params: {
+  status: TokenStatus;
+  queueAheadCount: number;
+  hasInService: boolean;
+  avgServiceSec: number;
+  distanceMeters?: number;
+}): {
+  estimatedWaitSec: number;
+  estimatedWaitMinutes: number;
+  estimatedWaitText: string;
+  walkSec: number;
+  totalEtaMinutes: number;
+} {
+  const { status, queueAheadCount, hasInService, avgServiceSec, distanceMeters = 0 } = params;
+  const walkSecRaw = distanceMeters > 0 ? distanceMeters / 1.1 : 0;
+  const walkSec = Math.round(walkSecRaw);
+
+  if (status === 'paging') {
+    return {
+      estimatedWaitSec: 0,
+      estimatedWaitMinutes: 0,
+      estimatedWaitText: '0 min (Your Turn Now)',
+      walkSec,
+      totalEtaMinutes: walkSecRaw > 0 ? Math.ceil(walkSecRaw / 60) : 0,
+    };
+  }
+
+  if (status === 'in_service' || status === 'completed') {
+    return {
+      estimatedWaitSec: 0,
+      estimatedWaitMinutes: 0,
+      estimatedWaitText: '0 min',
+      walkSec: 0,
+      totalEtaMinutes: 0,
+    };
+  }
+
+  const k = Math.max(0, queueAheadCount);
+  if (k === 0 && !hasInService) {
+    return {
+      estimatedWaitSec: 0,
+      estimatedWaitMinutes: 0,
+      estimatedWaitText: '0 min (Your Turn Now)',
+      walkSec,
+      totalEtaMinutes: walkSecRaw > 0 ? Math.ceil(walkSecRaw / 60) : 0,
+    };
+  }
+
+  const remSec = hasInService ? Math.round(avgServiceSec * 0.5) : 0;
+  const estimatedWaitSec = k * avgServiceSec + remSec;
+  const estimatedWaitMinutes = Math.ceil(estimatedWaitSec / 60);
+
+  return {
+    estimatedWaitSec,
+    estimatedWaitMinutes,
+    estimatedWaitText: `${estimatedWaitMinutes} min`,
+    walkSec,
+    totalEtaMinutes: Math.ceil((estimatedWaitSec + walkSecRaw) / 60),
+  };
+}
+
+export function calculateEmaServiceSec(
+  oldAvgSec: number,
+  startedAtIso: string | null | undefined,
+  completedAtIso: string,
+  alpha = 0.25
+): { updated: boolean; actualSec: number | null; newAvgSec: number } {
+  if (!startedAtIso) {
+    return { updated: false, actualSec: null, newAvgSec: Math.round(oldAvgSec) };
+  }
+  const startMs = Date.parse(startedAtIso);
+  const endMs = Date.parse(completedAtIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return { updated: false, actualSec: null, newAvgSec: Math.round(oldAvgSec) };
+  }
+  const rawSec = (endMs - startMs) / 1000;
+  const actualSec = Math.max(15, Math.min(3600, Math.round(rawSec)));
+  const newAvgSec = Math.max(
+    15,
+    Math.min(3600, Math.round(alpha * actualSec + (1 - alpha) * oldAvgSec))
+  );
+  return { updated: true, actualSec, newAvgSec };
 }
 
 export function classifyCongestion(estimatedWaitMinutes: number): {
@@ -312,10 +402,10 @@ export function computeBoothMetrics(station: Station, tokens: Token[]): BoothMet
   const inServiceCount = stationTokens.filter((t) => t.status === 'in_service').length;
   const activeCount = waitingCount + pagingCount + inServiceCount;
 
-  const estimatedWaitSec =
-    (waitingCount + pagingCount) * station.avgServiceSec +
-    (inServiceCount > 0 ? Math.round(station.avgServiceSec * 0.5) : 0);
-  const estimatedWaitMinutes = Math.round(estimatedWaitSec / 60);
+  const k = waitingCount + pagingCount;
+  const remSec = inServiceCount > 0 ? Math.round(station.avgServiceSec * 0.5) : 0;
+  const estimatedWaitSec = k * station.avgServiceSec + remSec;
+  const estimatedWaitMinutes = Math.ceil(estimatedWaitSec / 60);
   const { congestion, congestionLabel } = classifyCongestion(estimatedWaitMinutes);
 
   return {
@@ -439,7 +529,7 @@ export function chooseBestStation(
   for (const station of candidates) {
     const metrics = computeBoothMetrics(station, filteredTokens);
     const route = aStarPath(nodes, edges, currentNodeId, station.nodeId);
-    const walkingPenaltySec = Math.round(route.distanceMeters * 1.5);
+    const walkingPenaltySec = Math.round(route.distanceMeters / 1.1);
     const totalScoreSec = metrics.estimatedWaitSec + walkingPenaltySec;
 
     if (!best || totalScoreSec < best.totalScoreSec) {
@@ -510,7 +600,7 @@ export function rebalanceWaitingTokens(
       currentStation.nodeId
     );
     const currentScoreSec =
-      currentMetrics.estimatedWaitSec + Math.round(currentRoute.distanceMeters * 1.5);
+      currentMetrics.estimatedWaitSec + Math.round(currentRoute.distanceMeters / 1.1);
 
     const bestChoice = chooseBestStation(
       token.currentDepartment,
@@ -554,15 +644,17 @@ export function buildSpeechMessages(params: {
   status: TokenStatus;
   queuePosition: number | null;
   estimatedWaitMinutes: number;
-}): { speechHi: string; speechKn: string } {
+}): { speechHi: string; speechKn: string; speechEn: string } {
   const { tokenNumber, stationName, department, status, queuePosition, estimatedWaitMinutes } = params;
   const deptHi = department ? DEPARTMENT_LABELS_HI[department] : '';
   const deptKn = department ? DEPARTMENT_LABELS_KN[department] : '';
+  const deptEn = department ? DEPARTMENT_LABELS[department] : '';
 
   if (status === 'completed') {
     return {
       speechHi: `टोकन नंबर ${tokenNumber}। आपकी स्वास्थ्य जांच पूरी हो गई है। धन्यवाद।`,
       speechKn: `ಟೋಕನ್ ಸಂಖ್ಯೆ ${tokenNumber}. ನಿಮ್ಮ ಆರೋಗ್ಯ ತಪಾಸಣೆ ಪೂರ್ಣಗೊಂಡಿದೆ. ಧನ್ಯವಾದಗಳು.`,
+      speechEn: `Token number ${tokenNumber}. All your health checkups are completed. Thank you.`,
     };
   }
 
@@ -570,6 +662,7 @@ export function buildSpeechMessages(params: {
     return {
       speechHi: `ध्यान दें। टोकन नंबर ${tokenNumber}, कृपया अभी ${stationName}, ${deptHi} पर जाएं। अब आपकी बारी है।`,
       speechKn: `ಗಮನಿಸಿ. ಟೋಕನ್ ಸಂಖ್ಯೆ ${tokenNumber}, ದಯವಿಟ್ಟು ತಕ್ಷಣ ${stationName}, ${deptKn} ಗೆ ಬನ್ನಿ. ಈಗ ನಿಮ್ಮ ಸರದಿ.`,
+      speechEn: `Attention. Token number ${tokenNumber}, please proceed immediately to ${stationName}, ${deptEn}. It is your turn now.`,
     };
   }
 
@@ -577,6 +670,7 @@ export function buildSpeechMessages(params: {
     return {
       speechHi: `टोकन नंबर ${tokenNumber}, आपकी जांच ${stationName} में चल रही है।`,
       speechKn: `ಟೋಕನ್ ಸಂಖ್ಯೆ ${tokenNumber}, ನಿಮ್ಮ ತಪಾಸಣೆ ${stationName} ನಲ್ಲಿ ನಡೆಯುತ್ತಿದೆ.`,
+      speechEn: `Token number ${tokenNumber}, your consultation is currently in progress at ${stationName}.`,
     };
   }
 
@@ -588,10 +682,15 @@ export function buildSpeechMessages(params: {
     queuePosition === 1
       ? 'ನೀವು ಸರದಿಯಲ್ಲಿ ಮೊದಲ ಸ್ಥಾನದಲ್ಲಿದ್ದೀರಿ'
       : `ನೀವು ಸರದಿಯಲ್ಲಿ ${queuePosition ?? 1} ನೇ ಸ್ಥಾನದಲ್ಲಿದ್ದೀರಿ`;
+  const posTextEn =
+    queuePosition === 1
+      ? 'You are number 1 in the queue'
+      : `You are number ${queuePosition ?? 1} in the queue`;
 
   return {
     speechHi: `टोकन नंबर ${tokenNumber}। ${posTextHi}। आपका अगला बूथ ${stationName}, ${deptHi} है। अनुमानित प्रतीक्षा समय ${estimatedWaitMinutes} मिनट है।`,
     speechKn: `ಟೋಕನ್ ಸಂಖ್ಯೆ ${tokenNumber}. ${posTextKn}. ನಿಮ್ಮ ಮುಂದಿನ ಬೂತ್ ${stationName}, ${deptKn}. ಅಂದಾಜು ಕಾಯುವ ಸಮಯ ${estimatedWaitMinutes} ನಿಮಿಷಗಳು.`,
+    speechEn: `Token number ${tokenNumber}. ${posTextEn}. Your next booth is ${stationName}, ${deptEn}. Estimated waiting time is ${estimatedWaitMinutes} minutes.`,
   };
 }
 
@@ -614,9 +713,15 @@ export function buildPatientView(
   const boothNode = assignedStation ? nodeById.get(assignedStation.nodeId) ?? null : null;
   const fromNode = nodeById.get(token.lastCheckpointNodeId) ?? nodes[0];
 
+  const route =
+    fromNode && boothNode && token.status !== 'completed'
+      ? aStarPath(nodes, edges, fromNode.id, boothNode.id)
+      : { pathIds: fromNode ? [fromNode.id] : [], distanceMeters: 0, walkingSeconds: 0, landmarkCues: [] };
+
   let queuePosition: number | null = null;
   let queuePositionText = 'Visit Completed';
-  let estimatedWaitMinutes = 0;
+  let queueAheadCount = 0;
+  let hasInService = false;
 
   if (token.status !== 'completed' && assignedStation) {
     const boothQueue = allTokens
@@ -628,29 +733,34 @@ export function buildPatientView(
         return a.createdAt.localeCompare(b.createdAt);
       });
 
+    hasInService = boothQueue.some((t) => t.status === 'in_service');
+
     if (token.status === 'in_service') {
       queuePosition = 0;
       queuePositionText = 'In Consultation Now';
-      estimatedWaitMinutes = 0;
     } else if (token.status === 'paging') {
       queuePosition = 1;
       queuePositionText = 'Your Turn Now';
-      estimatedWaitMinutes = 0;
     } else {
       const waitingAndPaging = boothQueue.filter(
         (t) => t.status === 'paging' || t.status === 'waiting'
       );
       const idx = waitingAndPaging.findIndex((t) => t.id === token.id);
-      const rank = idx >= 0 ? idx + 1 : waitingAndPaging.length + 1;
-      const inServiceAhead = boothQueue.some((t) => t.status === 'in_service') ? 1 : 0;
+      const k = idx >= 0 ? idx : waitingAndPaging.length;
+      const rank = k + 1;
+      queueAheadCount = k;
       queuePosition = rank;
       queuePositionText = rank === 1 ? '#1 Next Up' : `#${rank} in line`;
-      const waitSec =
-        (rank - 1) * assignedStation.avgServiceSec +
-        inServiceAhead * Math.round(assignedStation.avgServiceSec * 0.5);
-      estimatedWaitMinutes = Math.max(1, Math.round(waitSec / 60));
     }
   }
+
+  const waitCalc = calculateTokenWait({
+    status: token.status,
+    queueAheadCount,
+    hasInService,
+    avgServiceSec: assignedStation?.avgServiceSec ?? 0,
+    distanceMeters: route.distanceMeters,
+  });
 
   const remainingDepartments = token.requiredStations.filter(
     (d) => !token.completedStations.includes(d)
@@ -659,11 +769,6 @@ export function buildPatientView(
     department: d,
     label: DEPARTMENT_LABELS[d],
   }));
-
-  const route =
-    fromNode && boothNode && token.status !== 'completed'
-      ? aStarPath(nodes, edges, fromNode.id, boothNode.id)
-      : { pathIds: fromNode ? [fromNode.id] : [], distanceMeters: 0, walkingSeconds: 0, landmarkCues: [] };
 
   const buddyMembers = token.buddyGroupId
     ? allTokens
@@ -680,13 +785,13 @@ export function buildPatientView(
     : 'All Stations Completed';
   const nextStationName = assignedStation ? assignedStation.name : 'Exit / Camp Complete';
 
-  const { speechHi, speechKn } = buildSpeechMessages({
+  const { speechHi, speechKn, speechEn } = buildSpeechMessages({
     tokenNumber: token.tokenNumber,
     stationName: nextStationName,
     department: token.currentDepartment,
     status: token.status,
     queuePosition,
-    estimatedWaitMinutes,
+    estimatedWaitMinutes: waitCalc.estimatedWaitMinutes,
   });
 
   return {
@@ -698,7 +803,11 @@ export function buildPatientView(
     buddyMembers,
     queuePosition,
     queuePositionText,
-    estimatedWaitMinutes,
+    estimatedWaitSec: waitCalc.estimatedWaitSec,
+    estimatedWaitMinutes: waitCalc.estimatedWaitMinutes,
+    estimatedWaitText: waitCalc.estimatedWaitText,
+    walkSec: waitCalc.walkSec,
+    totalEtaMinutes: waitCalc.totalEtaMinutes,
     assignedDepartment: token.currentDepartment,
     assignedDepartmentLabel,
     status: token.status,
@@ -726,6 +835,7 @@ export function buildPatientView(
     nextAlertSeq: token.nextAlertSeq,
     speechHi,
     speechKn,
+    speechEn,
     updatedAt: token.updatedAt,
   };
 }

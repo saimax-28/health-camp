@@ -350,8 +350,10 @@ select:focus-visible {
 /* Segmented Controls */
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   padding: 4px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -465,7 +467,7 @@ tr:hover td {
 /* SVG Map Canvas */
 .map-box {
   width: 100%;
-  background: #f1f5f9;
+  background: #f8fafc;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -477,7 +479,15 @@ tr:hover td {
   width: 100%;
   height: auto;
   user-select: none;
-  touch-action: none;
+  touch-action: manipulation;
+}
+
+.map-node-btn {
+  cursor: pointer;
+}
+
+.map-node-btn:focus-visible {
+  outline: none;
 }
 
 @keyframes dashFlow {
@@ -486,14 +496,85 @@ tr:hover td {
   }
 }
 
+@keyframes herePulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0.15;
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+}
+
 .route-path-animated {
-  stroke-dasharray: 9 5;
+  stroke-dasharray: 10 6;
   animation: dashFlow 1s linear infinite;
 }
 
+.here-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: herePulse 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .route-path-animated {
+  .route-path-animated,
+  .here-pulse-ring {
     animation: none;
+  }
+}
+
+/* Picture-First 3-Step Visual Route Strip (Low-Literacy Wayfinding) */
+.visual-route-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+  padding: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.visual-step-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 10px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.visual-step-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--accent-hover);
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .visual-route-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .visual-step-arrow {
+    flex-direction: row;
+    gap: 8px;
   }
 }
 
@@ -572,7 +653,7 @@ tr:hover td {
   .grid-host,
   .grid-patient,
   .grid-3 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -593,7 +674,7 @@ tr:hover td {
   .grid-2,
   .patient-kpi-grid,
   .checkbox-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .btn,
