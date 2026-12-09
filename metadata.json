@@ -1,0 +1,6 @@
+{
+  "name": "CampQueue — Offline Health Camp Queue & Wayfinding",
+  "description": "Offline-first digital queue management, A* wayfinding, load balancing, and bilingual Hindi/Kannada voice alert system for community health camps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

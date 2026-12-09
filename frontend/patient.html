@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CampQueue Patient — Live Token &amp; Wayfinding</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="/index.html" class="brand-mark">CampQueue</a>
+        <nav class="topbar-nav" aria-label="Role Portals">
+          <a href="/index.html" class="nav-link">Portal Switcher</a>
+          <a href="/patient.html" class="nav-link active">Patient Tracker</a>
+          <a href="/doctor.html" class="nav-link">Doctor Booth</a>
+          <a href="/host.html" class="nav-link">Host Command</a>
+        </nav>
+        <div class="topbar-action">
+          <button id="switch-token-btn" type="button" class="btn btn-outline btn-sm hidden">Change Token</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Token Lookup Screen -->
+    <main id="patient-lookup-view" class="login-shell">
+      <section class="card">
+        <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Check Your Camp Token</h1>
+        <p style="margin: 0 0 16px; font-size: 14px; color: var(--ink-muted);">
+          Enter your Token Number (for example <span class="mono">C-101</span>, <span class="mono">C-102</span>, or <span class="mono">C-105</span>) to view live queue rank, wait time, directions, and automatic voice alerts.
+        </p>
+        <div id="lookup-error" class="banner banner-red hidden" role="alert"></div>
+        <form id="lookup-form">
+          <div class="field">
+            <label for="lookup-token-input">Token Number or Token ID</label>
+            <input id="lookup-token-input" type="text" class="input" placeholder="e.g. C-102" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%;">View Live Queue &amp; Directions</button>
+        </form>
+        <hr class="divider" />
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <a href="/patient.html?token=C-102" class="btn btn-outline btn-sm">Demo C-102 (Waiting)</a>
+          <a href="/patient.html?token=C-105" class="btn btn-outline btn-sm">Demo C-105 (Called)</a>
+          <a href="/patient.html?token=C-101" class="btn btn-outline btn-sm">Demo C-101 (In Service)</a>
+        </div>
+      </section>
+    </main>
+
+    <!-- Live 7-Field Patient Dashboard -->
+    <main id="patient-dashboard-view" class="container-narrow hidden">
+      <div id="offline-cache-banner" class="banner banner-amber hidden" role="status">
+        Wi-Fi connection paused — showing your last saved token status from offline cache.
+      </div>
+
+      <div id="urgent-turn-banner" class="banner banner-amber hidden" role="alert" style="border-width: 2px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div>
+            <div style="font-size: 16px; font-weight: 800;" id="urgent-turn-title">Your Turn Now — Please Proceed to Booth</div>
+            <div id="urgent-turn-body" style="font-size: 14px; margin-top: 2px;"></div>
+          </div>
+          <button id="urgent-replay-btn" type="button" class="btn btn-dark btn-sm">Replay Voice Alert</button>
+        </div>
+      </div>
+
+      <!-- Language & Voice Bar -->
+      <section class="card" style="margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-size: 13px; font-weight: 700;">Voice Language</span>
+            <div class="segmented" role="group" aria-label="Voice Language Toggle">
+              <button id="lang-kn-btn" type="button" data-lang="kn-IN">ಕನ್ನಡ (kn-IN)</button>
+              <button id="lang-hi-btn" type="button" data-lang="hi-IN">हिन्दी (hi-IN)</button>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; cursor: pointer;">
+              <input id="auto-speak-toggle" type="checkbox" checked style="width: 18px; height: 18px; accent-color: var(--accent);" />
+              Auto-Speak When Called
+            </label>
+            <button id="speak-status-btn" type="button" class="btn btn-primary btn-sm">Speak Status</button>
+          </div>
+        </div>
+        <div id="voice-feedback-line" style="margin-top: 10px; font-size: 13px; color: var(--ink-muted);"></div>
+      </section>
+
+      <div class="grid-patient">
+        <!-- Left Column: Mandatory 7 Fields -->
+        <section class="card">
+          <!-- Field 1: Token Number (+ Buddy Group) -->
+          <div class="token-hero" style="margin-bottom: 16px;">
+            <div>
+              <div class="kpi-label">1. Token Number</div>
+              <div id="p-token-number" class="token-badge-large">C-101</div>
+              <div id="p-patient-name" style="font-size: 16px; font-weight: 700; margin-top: 2px;"></div>
+              <div id="p-buddy-info" style="font-size: 13px; color: var(--blue-ink); font-weight: 600; margin-top: 4px;"></div>
+            </div>
+            <div id="p-zone-badge" style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle);"></div>
+          </div>
+
+          <!-- Fields 2, 3, 4, 5 -->
+          <div class="patient-kpi-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+            <div class="kpi-cell">
+              <div class="kpi-label">2. Current Queue Position</div>
+              <div id="p-queue-pos" class="kpi-value tabular">#1 Next Up</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">3. Estimated Waiting Time</div>
+              <div id="p-wait-time" class="kpi-value tabular">4 min</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">4. Assigned Department</div>
+              <div id="p-department" class="kpi-value" style="font-size: 17px;">Vitals</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">5. Current Token Status</div>
+              <div id="p-status" class="kpi-value" style="font-size: 17px;">Waiting in Queue</div>
+            </div>
+          </div>
+
+          <hr class="divider" />
+
+          <!-- Field 6: Next Station & Remaining Journey -->
+          <div>
+            <div class="kpi-label">6. Next Station &amp; Remaining Visits</div>
+            <div id="p-next-station" style="font-size: 18px; font-weight: 700; margin-bottom: 8px;">Vitals Booth 1</div>
+            <div id="p-remaining-list" style="font-size: 13.5px; color: var(--ink-muted);"></div>
+          </div>
+
+          <hr class="divider" />
+
+          <!-- Spoken Script Preview -->
+          <div>
+            <div class="kpi-label">Regional Voice Announcement Text</div>
+            <p id="p-speech-preview" style="margin: 4px 0 0; font-size: 14px; font-weight: 500; color: var(--ink);"></p>
+          </div>
+        </section>
+
+        <!-- Right Column: Field 7 Navigation Directions & Interactive "You Are Here" Map -->
+        <section class="card">
+          <div class="card-header" style="flex-wrap: wrap;">
+            <div>
+              <h2 class="card-title">7. Navigation Directions (You Are Here)</h2>
+              <p id="p-nav-summary" class="section-subtitle"></p>
+            </div>
+          </div>
+
+          <div class="map-box" style="margin-bottom: 14px;">
+            <svg id="patient-map-svg" class="map-svg" viewBox="0 0 900 500" role="img" aria-label="Patient Wayfinding Map"></svg>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr; gap: 10px;">
+            <div style="padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle);">
+              <div class="kpi-label">Landmark Cues &amp; Floor Tape</div>
+              <div id="p-landmarks" style="font-size: 14px; font-weight: 600;"></div>
+            </div>
+
+            <div style="display: flex; align-items: end; gap: 10px; flex-wrap: wrap;">
+              <div class="field" style="flex: 1; min-width: 200px; margin-bottom: 0;">
+                <label for="cp-scan-select">Scan / Update Current QR Checkpoint</label>
+                <select id="cp-scan-select" class="select"></select>
+              </div>
+              <button id="cp-scan-btn" type="button" class="btn btn-dark">Update Location</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script src="/shared.js"></script>
+    <script>
+      (function () {
+        var UI = window.CampUI;
+        var lookupView = UI.qs('#patient-lookup-view');
+        var dashView = UI.qs('#patient-dashboard-view');
+        var lookupForm = UI.qs('#lookup-form');
+        var lookupInput = UI.qs('#lookup-token-input');
+        var lookupError = UI.qs('#lookup-error');
+        var switchTokenBtn = UI.qs('#switch-token-btn');
+
+        var offlineBanner = UI.qs('#offline-cache-banner');
+        var urgentBanner = UI.qs('#urgent-turn-banner');
+        var urgentTitle = UI.qs('#urgent-turn-title');
+        var urgentBody = UI.qs('#urgent-turn-body');
+        var urgentReplayBtn = UI.qs('#urgent-replay-btn');
+
+        var langKnBtn = UI.qs('#lang-kn-btn');
+        var langHiBtn = UI.qs('#lang-hi-btn');
+        var autoSpeakToggle = UI.qs('#auto-speak-toggle');
+        var speakStatusBtn = UI.qs('#speak-status-btn');
+        var voiceFeedbackLine = UI.qs('#voice-feedback-line');
+
+        var pTokenNumber = UI.qs('#p-token-number');
+        var pPatientName = UI.qs('#p-patient-name');
+        var pBuddyInfo = UI.qs('#p-buddy-info');
+        var pZoneBadge = UI.qs('#p-zone-badge');
+        var pQueuePos = UI.qs('#p-queue-pos');
+        var pWaitTime = UI.qs('#p-wait-time');
+        var pDepartment = UI.qs('#p-department');
+        var pStatus = UI.qs('#p-status');
+        var pNextStation = UI.qs('#p-next-station');
+        var pRemainingList = UI.qs('#p-remaining-list');
+        var pSpeechPreview = UI.qs('#p-speech-preview');
+        var pNavSummary = UI.qs('#p-nav-summary');
+        var pLandmarks = UI.qs('#p-landmarks');
+        var patientMapSvg = UI.qs('#patient-map-svg');
+        var cpScanSelect = UI.qs('#cp-scan-select');
+        var cpScanBtn = UI.qs('#cp-scan-btn');
+
+        var activeIdentifier = null;
+        var activeLang = null;
+        var lastSeenAlertSeq = null;
+        var lastSeenStatus = null;
+        var lastPayload = null;
+        var pollTimer = null;
+
+        function getQueryParam(name) {
+          var params = new URLSearchParams(window.location.search);
+          return params.get(name);
+        }
+
+        function cacheKey(id) {
+          return 'campqueue_patient_cache_' + String(id || '').toUpperCase();
+        }
+
+        function saveOfflineCache(identifier, payload) {
+          try {
+            localStorage.setItem(cacheKey(identifier), JSON.stringify(payload));
+            if (payload && payload.patient) {
+              localStorage.setItem(cacheKey(payload.patient.tokenNumber), JSON.stringify(payload));
+            }
+          } catch (_err) {
+            // Ignore quota errors
+          }
+        }
+
+        function loadOfflineCache(identifier) {
+          try {
+            var raw = localStorage.getItem(cacheKey(identifier));
+            return raw ? JSON.parse(raw) : null;
+          } catch (_err) {
+            return null;
+          }
+        }
+
+        function updateLangButtons() {
+          langKnBtn.classList.toggle('active', activeLang === 'kn-IN');
+          langHiBtn.classList.toggle('active', activeLang === 'hi-IN');
+        }
+
+        function getSpeechText(patient) {
+          return activeLang === 'hi-IN' ? patient.speechHi : patient.speechKn;
+        }
+
+        function triggerVoiceAlert(patient, playTone, fromUserGesture) {
+          var text = getSpeechText(patient);
+          var userActive =
+            Boolean(fromUserGesture) ||
+            (typeof navigator !== 'undefined' &&
+              navigator.userActivation &&
+              navigator.userActivation.hasBeenActive);
+
+          if (playTone && userActive) {
+            UI.playChime(true);
+            if (navigator.vibrate) {
+              try {
+                navigator.vibrate([220, 120, 220]);
+              } catch (_err) {}
+            }
+          }
+          var result = UI.speakAnnouncement(text, activeLang || patient.preferredLang);
+          if (!userActive && playTone) {
+            UI.setText(
+              voiceFeedbackLine,
+              result.message + ' Tap "Speak Status" or "Replay Voice Alert" once to enable chime & vibration.'
+            );
+          } else {
+            UI.setText(voiceFeedbackLine, result.message);
+          }
+        }
+
+        function renderPatientMap(patient, mapData) {
+          UI.clear(patientMapSvg);
+          var nodes = mapData.nodes || [];
+          var edges = mapData.edges || [];
+          var nodeById = {};
+          nodes.forEach(function (n) {
+            nodeById[n.id] = n;
+          });
+
+          // Subtle background grid
+          for (var gx = 50; gx < 900; gx += 50) {
+            patientMapSvg.appendChild(UI.svgEl('line', { x1: gx, y1: 0, x2: gx, y2: 500, stroke: '#e2e8f0', 'stroke-width': 1 }));
+          }
+          for (var gy = 50; gy < 500; gy += 50) {
+            patientMapSvg.appendChild(UI.svgEl('line', { x1: 0, y1: gy, x2: 900, y2: gy, stroke: '#e2e8f0', 'stroke-width': 1 }));
+          }
+
+          // Base Corridors
+          edges.forEach(function (e) {
+            var a = nodeById[e.fromNodeId];
+            var b = nodeById[e.toNodeId];
+            if (!a || !b) return;
+            patientMapSvg.appendChild(
+              UI.svgEl('line', {
+                x1: a.x,
+                y1: a.y,
+                x2: b.x,
+                y2: b.y,
+                stroke: '#cbd5e1',
+                'stroke-width': 5,
+                'stroke-linecap': 'round',
+              })
+            );
+          });
+
+          // Animated A* Route Path
+          var pathIds = (patient.navigation && patient.navigation.pathIds) || [];
+          if (pathIds.length >= 2) {
+            var pts = pathIds
+              .map(function (id) {
+                var n = nodeById[id];
+                return n ? n.x + ',' + n.y : null;
+              })
+              .filter(Boolean)
+              .join(' ');
+
+            patientMapSvg.appendChild(
+              UI.svgEl('polyline', {
+                points: pts,
+                fill: 'none',
+                stroke: '#0d9488',
+                'stroke-width': 7,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+                class: 'route-path-animated',
+              })
+            );
+          }
+
+          // Nodes
+          nodes.forEach(function (n) {
+            var isHere = patient.navigation && patient.navigation.fromNodeId === n.id;
+            var isTarget = patient.navigation && patient.navigation.toNodeId === n.id;
+
+            var stroke = '#64748b';
+            var fill = '#ffffff';
+            var radius = n.nodeType === 'booth' ? 22 : 16;
+
+            if (isHere) {
+              stroke = '#2563eb';
+              fill = '#dbeafe';
+              radius = 24;
+            }
+            if (isTarget) {
+              stroke = '#0d9488';
+              fill = '#ccfbf1';
+              radius = 26;
+            }
+
+            var g = UI.svgEl('g', { transform: 'translate(' + n.x + ',' + n.y + ')' });
+            g.appendChild(
+              UI.svgEl('circle', {
+                cx: 0,
+                cy: 0,
+                r: radius,
+                fill: fill,
+                stroke: stroke,
+                'stroke-width': isHere || isTarget ? 4 : 2,
+              })
+            );
+
+            var badgeTxt = UI.svgEl('text', {
+              x: 0,
+              y: 4,
+              'text-anchor': 'middle',
+              'font-size': 10,
+              'font-weight': 800,
+              fill: '#0f172a',
+            });
+            badgeTxt.textContent = isHere ? 'YOU' : isTarget ? 'GO' : n.nodeType === 'entry' ? 'IN' : '';
+            g.appendChild(badgeTxt);
+
+            g.appendChild(
+              UI.svgEl('rect', {
+                x: -82,
+                y: radius + 6,
+                width: 164,
+                height: 20,
+                rx: 5,
+                fill: isHere ? '#1e40af' : isTarget ? '#0f766e' : '#ffffff',
+                stroke: '#cbd5e1',
+              })
+            );
+            var lbl = UI.svgEl('text', {
+              x: 0,
+              y: radius + 20,
+              'text-anchor': 'middle',
+              'font-size': 10.5,
+              'font-weight': 700,
+              fill: isHere || isTarget ? '#ffffff' : '#0f172a',
+            });
+            lbl.textContent = isHere ? 'YOU ARE HERE' : n.label;
+            g.appendChild(lbl);
+
+            patientMapSvg.appendChild(g);
+          });
+        }
+
+        function renderPatientPayload(payload, fromOfflineCache) {
+          lastPayload = payload;
+          var p = payload.patient;
+          var mapData = payload.map;
+
+          offlineBanner.classList.toggle('hidden', !fromOfflineCache);
+
+          if (!activeLang) {
+            activeLang = p.preferredLang || 'kn-IN';
+          }
+          updateLangButtons();
+
+          UI.setText(pTokenNumber, p.tokenNumber);
+          UI.setText(pPatientName, p.patientName);
+
+          if (p.buddyGroupId && p.buddyMembers && p.buddyMembers.length > 0) {
+            var others = p.buddyMembers.map(function (m) {
+              return m.tokenNumber + ' (' + m.patientName + ')';
+            }).join(', ');
+            UI.setText(pBuddyInfo, 'Buddy Group ' + p.buddyGroupId + ' · With: ' + others);
+          } else if (p.buddyGroupId) {
+            UI.setText(pBuddyInfo, 'Buddy Group ' + p.buddyGroupId);
+          } else {
+            UI.setText(pBuddyInfo, '');
+          }
+
+          UI.clear(pZoneBadge);
+          pZoneBadge.appendChild(UI.renderZoneShapeSvg(p.floorZoneShape, p.floorZoneColor, 24));
+          pZoneBadge.appendChild(
+            UI.el('div', null, [
+              UI.el('div', { style: 'font-size: 11px; color: var(--ink-muted); font-weight: 600;', text: 'Floor Tape' }),
+              UI.el('div', { style: 'font-size: 13px; font-weight: 700;', text: p.floorZoneShape }),
+            ])
+          );
+
+          UI.setText(pQueuePos, p.queuePositionText);
+          UI.setText(pWaitTime, p.status === 'completed' ? '0 min' : p.estimatedWaitMinutes + ' min');
+          UI.setText(pDepartment, p.assignedDepartmentLabel);
+          UI.setText(pStatus, p.statusLabel);
+
+          pStatus.className =
+            'kpi-value ' +
+            (p.status === 'paging'
+              ? 'status-text-amber'
+              : p.status === 'in_service'
+              ? 'status-text-blue'
+              : p.status === 'completed'
+              ? 'status-text-green'
+              : '');
+
+          UI.setText(pNextStation, p.nextStationName);
+
+          if (p.remainingStations && p.remainingStations.length > 0) {
+            UI.setText(
+              pRemainingList,
+              'Remaining stops: ' + p.remainingStations.map(function (s) { return s.label; }).join(' -> ')
+            );
+          } else {
+            UI.setText(pRemainingList, 'All scheduled medical stations are completed.');
+          }
+
+          UI.setText(pSpeechPreview, getSpeechText(p));
+
+          if (p.status === 'completed') {
+            UI.setText(pNavSummary, 'Camp visit complete. Proceed toward Main Exit.');
+            UI.setText(pLandmarks, 'Thank you for visiting the community health camp.');
+          } else {
+            UI.setText(
+              pNavSummary,
+              'From ' + p.navigation.fromNodeLabel + ' to ' + p.navigation.toNodeLabel + ' · ' + p.navigation.distanceMeters + ' meters (~' + p.navigation.walkingSeconds + 's walk)'
+            );
+            UI.setText(
+              pLandmarks,
+              p.navigation.landmarkCues.length > 0
+                ? p.navigation.landmarkCues.join(' -> ')
+                : 'Follow ' + p.floorZoneShape + ' floor tape to ' + p.nextStationName
+            );
+          }
+
+          // Populate checkpoint scan selector
+          var currentSel = cpScanSelect.value;
+          UI.clear(cpScanSelect);
+          (mapData.nodes || []).forEach(function (n) {
+            var opt = UI.el('option', { value: n.id, text: n.label });
+            if ((currentSel || p.lastCheckpointNodeId) === n.id) opt.selected = true;
+            cpScanSelect.appendChild(opt);
+          });
+
+          renderPatientMap(p, mapData);
+
+          // Automatic notification & Hindi/Kannada voice trigger when Doctor advances to next patient
+          var isTurnCalled = p.status === 'paging' || (p.autoNotifiedNext && p.queuePosition === 1);
+          var seqAdvanced = lastSeenAlertSeq !== null && p.nextAlertSeq > lastSeenAlertSeq;
+          var enteredPaging = lastSeenStatus !== null && lastSeenStatus !== 'paging' && p.status === 'paging';
+          var initialPagingLoad = lastSeenAlertSeq === null && p.status === 'paging';
+
+          if (isTurnCalled) {
+            urgentBanner.classList.remove('hidden');
+            UI.setText(urgentTitle, 'Your Turn Now — Proceed to ' + p.nextStationName);
+            UI.setText(urgentBody, getSpeechText(p));
+          } else {
+            urgentBanner.classList.add('hidden');
+          }
+
+          if (!fromOfflineCache && (seqAdvanced || enteredPaging || initialPagingLoad)) {
+            if (autoSpeakToggle.checked) {
+              triggerVoiceAlert(p, true, false);
+            } else {
+              UI.setText(voiceFeedbackLine, 'New alert received for ' + p.tokenNumber + '.');
+            }
+          }
+
+          lastSeenAlertSeq = p.nextAlertSeq;
+          lastSeenStatus = p.status;
+        }
+
+        function fetchPatient(identifier) {
+          UI.apiFetch('/api/patients/' + encodeURIComponent(identifier))
+            .then(function (payload) {
+              lookupView.classList.add('hidden');
+              dashView.classList.remove('hidden');
+              switchTokenBtn.classList.remove('hidden');
+              saveOfflineCache(identifier, payload);
+              renderPatientPayload(payload, false);
+            })
+            .catch(function (err) {
+              var cached = loadOfflineCache(identifier);
+              if (cached) {
+                lookupView.classList.add('hidden');
+                dashView.classList.remove('hidden');
+                switchTokenBtn.classList.remove('hidden');
+                renderPatientPayload(cached, true);
+              } else {
+                UI.setText(lookupError, err.message);
+                lookupError.classList.remove('hidden');
+              }
+            });
+        }
+
+        function startPolling(identifier) {
+          stopPolling();
+          activeIdentifier = identifier;
+          fetchPatient(identifier);
+          pollTimer = setInterval(function () {
+            fetchPatient(activeIdentifier);
+          }, 3000);
+        }
+
+        function stopPolling() {
+          if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        }
+
+        lookupForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          lookupError.classList.add('hidden');
+          var val = (lookupInput.value || '').trim();
+          if (!val) return;
+          activeLang = null;
+          lastSeenAlertSeq = null;
+          lastSeenStatus = null;
+          window.history.replaceState({}, '', '/patient.html?token=' + encodeURIComponent(val));
+          startPolling(val);
+        });
+
+        switchTokenBtn.addEventListener('click', function () {
+          stopPolling();
+          activeIdentifier = null;
+          activeLang = null;
+          lastSeenAlertSeq = null;
+          lastSeenStatus = null;
+          dashView.classList.add('hidden');
+          switchTokenBtn.classList.add('hidden');
+          lookupView.classList.remove('hidden');
+          window.history.replaceState({}, '', '/patient.html');
+        });
+
+        langKnBtn.addEventListener('click', function () {
+          activeLang = 'kn-IN';
+          updateLangButtons();
+          if (lastPayload) {
+            renderPatientPayload(lastPayload, false);
+            triggerVoiceAlert(lastPayload.patient, false, true);
+          }
+        });
+
+        langHiBtn.addEventListener('click', function () {
+          activeLang = 'hi-IN';
+          updateLangButtons();
+          if (lastPayload) {
+            renderPatientPayload(lastPayload, false);
+            triggerVoiceAlert(lastPayload.patient, false, true);
+          }
+        });
+
+        speakStatusBtn.addEventListener('click', function () {
+          if (lastPayload) {
+            triggerVoiceAlert(lastPayload.patient, true, true);
+          }
+        });
+
+        urgentReplayBtn.addEventListener('click', function () {
+          if (lastPayload) {
+            triggerVoiceAlert(lastPayload.patient, true, true);
+          }
+        });
+
+        cpScanBtn.addEventListener('click', function () {
+          if (!activeIdentifier || !cpScanSelect.value) return;
+          UI.apiFetch('/api/checkpoints/scan', {
+            method: 'POST',
+            body: JSON.stringify({
+              tokenIdentifier: activeIdentifier,
+              checkpointNodeId: cpScanSelect.value,
+            }),
+          })
+            .then(function () {
+              fetchPatient(activeIdentifier);
+            })
+            .catch(function () {});
+        });
+
+        // Boot from URL query params (?token=... and optional ?cp=...)
+        var initialToken = getQueryParam('token');
+        var initialCp = getQueryParam('cp');
+        if (initialToken) {
+          if (initialCp) {
+            UI.apiFetch('/api/checkpoints/scan', {
+              method: 'POST',
+              body: JSON.stringify({
+                tokenIdentifier: initialToken,
+                checkpointNodeId: initialCp,
+              }),
+            })
+              .catch(function () {})
+              .finally(function () {
+                startPolling(initialToken);
+              });
+          } else {
+            startPolling(initialToken);
+          }
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CampQueue Host — Camp Command Center</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar no-print">
+      <div class="topbar-inner">
+        <a href="/index.html" class="brand-mark">CampQueue</a>
+        <nav class="topbar-nav" aria-label="Role Portals">
+          <a href="/index.html" class="nav-link">Portal Switcher</a>
+          <a href="/host.html" class="nav-link active">Host Command</a>
+          <a href="/doctor.html" class="nav-link">Doctor Booth</a>
+          <a href="/patient.html" class="nav-link">Patient Tracker</a>
+        </nav>
+        <div class="topbar-action">
+          <span id="host-user-label" style="font-size: 13px; color: var(--ink-muted);" class="hidden"></span>
+          <button id="host-logout-btn" type="button" class="btn btn-outline btn-sm hidden">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Host Login Screen -->
+    <main id="host-login-view" class="login-shell">
+      <section class="card">
+        <h1 style="margin: 0 0 6px; font-size: 22px; font-weight: 700;">Host / Organizer Sign In</h1>
+        <p style="margin: 0 0 18px; font-size: 14px; color: var(--ink-muted);">
+          Sign in to register patients, issue digital and physical tokens, manage the 2D camp map, and monitor GSM/PA alerts.
+        </p>
+        <div id="host-login-error" class="banner banner-red hidden" role="alert"></div>
+        <form id="host-login-form">
+          <div class="field">
+            <label for="host-username">Username</label>
+            <input id="host-username" type="text" class="input" autocomplete="username" placeholder="host" required />
+          </div>
+          <div class="field">
+            <label for="host-password">Password</label>
+            <input id="host-password" type="password" class="input" autocomplete="current-password" placeholder="Enter password" required />
+          </div>
+          <button type="submit" class="btn btn-dark" style="width: 100%;">Sign In to Host Console</button>
+        </form>
+        <hr class="divider" />
+        <p style="margin: 0; font-size: 12.5px; color: var(--ink-muted);">
+          Seeded camp organizer account: <span class="mono">host</span> / <span class="mono">camp123</span>
+        </p>
+      </section>
+    </main>
+
+    <!-- Host Authenticated Command Center -->
+    <main id="host-dashboard-view" class="container hidden">
+      <div id="host-corridor-warnings" class="no-print"></div>
+
+      <div class="grid-host">
+        <!-- Left Column: Registration + Dual Token Slip -->
+        <div style="display: flex; flex-direction: column; gap: 20px;">
+          <section class="card no-print">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Patient Registration</h2>
+                <p class="section-subtitle">Auto-routes to fastest booth via load balancer</p>
+              </div>
+            </div>
+
+            <div id="reg-feedback" class="banner hidden" role="status"></div>
+
+            <form id="reg-form">
+              <div class="field">
+                <label>Required Stations</label>
+                <div class="checkbox-grid" id="reg-stations-group">
+                  <label class="checkbox-tile"><input type="checkbox" name="stations" value="vitals" checked /> Vitals</label>
+                  <label class="checkbox-tile"><input type="checkbox" name="stations" value="lab" /> Blood Lab</label>
+                  <label class="checkbox-tile"><input type="checkbox" name="stations" value="eye" /> Eye &amp; Vision</label>
+                  <label class="checkbox-tile"><input type="checkbox" name="stations" value="general" checked /> General Med</label>
+                  <label class="checkbox-tile"><input type="checkbox" name="stations" value="pharmacy" checked /> Pharmacy</label>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="reg-lang">Preferred Voice Language</label>
+                <select id="reg-lang" class="select">
+                  <option value="kn-IN">Kannada (kn-IN)</option>
+                  <option value="hi-IN">Hindi (hi-IN)</option>
+                </select>
+              </div>
+
+              <div id="reg-members-list" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;"></div>
+
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
+                <button id="add-buddy-btn" type="button" class="btn btn-outline btn-sm">+ Add Buddy-Link Member (2-4)</button>
+                <button id="remove-buddy-btn" type="button" class="btn btn-outline btn-sm hidden">Remove Last Member</button>
+              </div>
+
+              <button type="submit" class="btn btn-primary" style="width: 100%;">Register &amp; Issue Dual Token</button>
+            </form>
+          </section>
+
+          <!-- Printable Physical Slip & Digital Token Output -->
+          <section id="issued-slip-card" class="card hidden">
+            <div class="card-header no-print">
+              <div>
+                <h2 class="card-title">Issued Dual Token</h2>
+                <p class="section-subtitle">Digital link + printable offline slip</p>
+              </div>
+              <button id="print-slip-btn" type="button" class="btn btn-outline btn-sm">Print Slip</button>
+            </div>
+            <div id="issued-slip-content"></div>
+          </section>
+        </div>
+
+        <!-- Right Column: 2D Drag-and-Drop Map + Load Balancer + Queue + GSM Logs -->
+        <div style="display: flex; flex-direction: column; gap: 20px;" class="no-print">
+          <section class="card">
+            <div class="card-header" style="flex-wrap: wrap;">
+              <div>
+                <h2 class="card-title">2D Camp Floorplan &amp; Congestion Heatmap</h2>
+                <p class="section-subtitle">Drag any booth or checkpoint node to update layout &amp; A* corridor distances</p>
+              </div>
+              <div style="display: flex; align-items: center; gap: 12px; font-size: 12.5px;">
+                <span class="status-text-green">Green &lt;10m</span>
+                <span aria-hidden="true">·</span>
+                <span class="status-text-amber">Amber 10-25m</span>
+                <span aria-hidden="true">·</span>
+                <span class="status-text-red">Red &gt;25m</span>
+              </div>
+            </div>
+
+            <div class="map-box">
+              <svg id="host-map-svg" class="map-svg" viewBox="0 0 900 500" role="img" aria-label="Interactive 2D Health Camp Floorplan"></svg>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px;">
+              <div id="rebalance-summary" style="font-size: 13.5px; color: var(--ink-muted);">
+                Checking booth balance...
+              </div>
+              <button id="run-rebalance-btn" type="button" class="btn btn-dark btn-sm">Run Load Rebalance (&gt;=3m savings)</button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header" style="flex-wrap: wrap;">
+              <div>
+                <h2 class="card-title">Active Patient Tokens</h2>
+                <p class="section-subtitle">Live queue across all booths (polls every 3s)</p>
+              </div>
+              <input id="token-search-input" type="search" class="input" placeholder="Search token or name..." style="max-width: 240px; min-height: 36px;" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Token</th>
+                    <th>Patient</th>
+                    <th>Buddy</th>
+                    <th>Booth</th>
+                    <th>Status</th>
+                    <th>Lang</th>
+                    <th>Digital Link</th>
+                  </tr>
+                </thead>
+                <tbody id="host-tokens-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Offline USB GSM &amp; Regional PA Logs</h2>
+                <p class="section-subtitle">1-ring registration / next-stop alerts &amp; 2-ring call-to-booth triggers</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Token</th>
+                    <th>Channel</th>
+                    <th>Rings</th>
+                    <th>Lang</th>
+                    <th>Message</th>
+                  </tr>
+                </thead>
+                <tbody id="host-gsm-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <script src="/shared.js"></script>
+    <script>
+      (function () {
+        var UI = window.CampUI;
+        var loginView = UI.qs('#host-login-view');
+        var dashView = UI.qs('#host-dashboard-view');
+        var loginForm = UI.qs('#host-login-form');
+        var loginError = UI.qs('#host-login-error');
+        var userLabel = UI.qs('#host-user-label');
+        var logoutBtn = UI.qs('#host-logout-btn');
+
+        var regForm = UI.qs('#reg-form');
+        var regMembersList = UI.qs('#reg-members-list');
+        var addBuddyBtn = UI.qs('#add-buddy-btn');
+        var removeBuddyBtn = UI.qs('#remove-buddy-btn');
+        var regFeedback = UI.qs('#reg-feedback');
+        var issuedSlipCard = UI.qs('#issued-slip-card');
+        var issuedSlipContent = UI.qs('#issued-slip-content');
+        var printSlipBtn = UI.qs('#print-slip-btn');
+
+        var warningsBox = UI.qs('#host-corridor-warnings');
+        var mapSvg = UI.qs('#host-map-svg');
+        var rebalanceSummary = UI.qs('#rebalance-summary');
+        var runRebalanceBtn = UI.qs('#run-rebalance-btn');
+        var tokenSearchInput = UI.qs('#token-search-input');
+        var tokensBody = UI.qs('#host-tokens-body');
+        var gsmBody = UI.qs('#host-gsm-body');
+
+        var currentState = null;
+        var pollTimer = null;
+        var memberCount = 1;
+        var draggingNode = null;
+        var dragPos = null;
+
+        function setAuthMode(session) {
+          if (session && session.token && session.user && session.user.role === 'host') {
+            loginView.classList.add('hidden');
+            dashView.classList.remove('hidden');
+            userLabel.classList.remove('hidden');
+            logoutBtn.classList.remove('hidden');
+            UI.setText(userLabel, session.user.displayName);
+            startPolling();
+          } else {
+            stopPolling();
+            loginView.classList.remove('hidden');
+            dashView.classList.add('hidden');
+            userLabel.classList.add('hidden');
+            logoutBtn.classList.add('hidden');
+          }
+        }
+
+        function buildMemberInputs() {
+          UI.clear(regMembersList);
+          for (var i = 0; i < memberCount; i++) {
+            var idx = i + 1;
+            var block = UI.el('div', {
+              style: 'padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle);',
+            }, [
+              UI.el('div', {
+                style: 'font-size: 12.5px; font-weight: 700; margin-bottom: 8px;',
+                text: memberCount > 1 ? 'Buddy Member #' + idx + (idx === 1 ? ' (Caretaker / Primary)' : ' (Dependent)') : 'Patient Details',
+              }),
+              UI.el('div', { className: 'field', style: 'margin-bottom: 8px;' }, [
+                UI.el('label', { for: 'member-name-' + idx, text: 'Full Name' }),
+                UI.el('input', { id: 'member-name-' + idx, type: 'text', className: 'input member-name-input', placeholder: 'e.g. Asha Devi', required: 'true' }),
+              ]),
+              UI.el('div', { className: 'grid-2', style: 'gap: 8px;' }, [
+                UI.el('div', { className: 'field', style: 'margin-bottom: 0;' }, [
+                  UI.el('label', { for: 'member-age-' + idx, text: 'Age' }),
+                  UI.el('input', { id: 'member-age-' + idx, type: 'number', min: '1', max: '120', className: 'input member-age-input', placeholder: '45' }),
+                ]),
+                UI.el('div', { className: 'field', style: 'margin-bottom: 0;' }, [
+                  UI.el('label', { for: 'member-phone-' + idx, text: 'Phone (Optional)' }),
+                  UI.el('input', { id: 'member-phone-' + idx, type: 'tel', className: 'input member-phone-input', placeholder: '98450...' }),
+                ]),
+              ]),
+            ]);
+            regMembersList.appendChild(block);
+          }
+
+          addBuddyBtn.disabled = memberCount >= 4;
+          if (memberCount > 1) {
+            removeBuddyBtn.classList.remove('hidden');
+          } else {
+            removeBuddyBtn.classList.add('hidden');
+          }
+        }
+
+        addBuddyBtn.addEventListener('click', function () {
+          if (memberCount < 4) {
+            memberCount += 1;
+            buildMemberInputs();
+          }
+        });
+
+        removeBuddyBtn.addEventListener('click', function () {
+          if (memberCount > 1) {
+            memberCount -= 1;
+            buildMemberInputs();
+          }
+        });
+
+        buildMemberInputs();
+
+        loginForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          loginError.classList.add('hidden');
+          var username = UI.qs('#host-username').value.trim();
+          var password = UI.qs('#host-password').value;
+
+          UI.apiFetch('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ username: username, password: password }),
+          })
+            .then(function (data) {
+              if (data.user.role !== 'host') {
+                throw new Error('This account is a Doctor login. Please use the Host account.');
+              }
+              UI.saveSession('host', data);
+              setAuthMode(data);
+            })
+            .catch(function (err) {
+              UI.setText(loginError, err.message);
+              loginError.classList.remove('hidden');
+            });
+        });
+
+        logoutBtn.addEventListener('click', function () {
+          UI.apiFetch('/api/auth/logout', { method: 'POST' }, 'host')
+            .catch(function () {})
+            .finally(function () {
+              UI.clearSession('host');
+              setAuthMode(null);
+            });
+        });
+
+        printSlipBtn.addEventListener('click', function () {
+          window.print();
+        });
+
+        regForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          regFeedback.classList.add('hidden');
+
+          var checkedBoxes = UI.qsa('input[name="stations"]:checked', regForm);
+          var requiredStations = checkedBoxes.map(function (cb) {
+            return cb.value;
+          });
+          if (requiredStations.length === 0) {
+            regFeedback.className = 'banner banner-red';
+            UI.setText(regFeedback, 'Select at least one medical station.');
+            return;
+          }
+
+          var preferredLang = UI.qs('#reg-lang').value;
+          var nameInputs = UI.qsa('.member-name-input', regMembersList);
+          var ageInputs = UI.qsa('.member-age-input', regMembersList);
+          var phoneInputs = UI.qsa('.member-phone-input', regMembersList);
+
+          var members = [];
+          for (var i = 0; i < nameInputs.length; i++) {
+            var n = nameInputs[i].value.trim();
+            if (!n) {
+              regFeedback.className = 'banner banner-red';
+              UI.setText(regFeedback, 'Please enter a name for every patient.');
+              return;
+            }
+            members.push({
+              patientName: n,
+              age: ageInputs[i].value ? Number(ageInputs[i].value) : null,
+              phone: phoneInputs[i].value.trim() || null,
+              preferredLang: preferredLang,
+            });
+          }
+
+          UI.apiFetch('/api/tokens', {
+            method: 'POST',
+            body: JSON.stringify({
+              requiredStations: requiredStations,
+              preferredLang: preferredLang,
+              members: members,
+            }),
+          }, 'host')
+            .then(function (result) {
+              regFeedback.className = 'banner banner-green';
+              var nums = result.createdTokens.map(function (t) { return t.tokenNumber; }).join(', ');
+              UI.setText(regFeedback, 'Issued ' + nums + ' -> Routed to ' + result.assignedStation.name);
+              renderIssuedSlips(result);
+              memberCount = 1;
+              buildMemberInputs();
+              fetchState();
+            })
+            .catch(function (err) {
+              regFeedback.className = 'banner banner-red';
+              UI.setText(regFeedback, err.message);
+            });
+        });
+
+        function renderIssuedSlips(result) {
+          issuedSlipCard.classList.remove('hidden');
+          UI.clear(issuedSlipContent);
+
+          result.patientViews.forEach(function (pv, idx) {
+            var digitalPath = '/patient.html?token=' + encodeURIComponent(pv.tokenId);
+            var fullUrl = window.location.origin + digitalPath;
+            var qrSvg = UI.renderOfflineQrSvg(fullUrl, 96);
+            var shapeBadge = UI.renderZoneShapeSvg(pv.floorZoneShape, pv.floorZoneColor, 20);
+
+            var slip = UI.el('div', {
+              className: 'slip-box',
+              style: idx > 0 ? 'margin-top: 12px;' : '',
+            }, [
+              UI.el('div', { style: 'display: flex; justify-content: space-between; gap: 12px; align-items: start;' }, [
+                UI.el('div', null, [
+                  UI.el('div', { style: 'font-size: 11px; font-weight: 700; color: var(--ink-muted);', text: 'OFFLINE CAMP TOKEN SLIP' }),
+                  UI.el('div', { className: 'mono', style: 'font-size: 28px; font-weight: 800; line-height: 1.15;', text: pv.tokenNumber }),
+                  UI.el('div', { style: 'font-size: 15px; font-weight: 700;', text: pv.patientName }),
+                  pv.buddyGroupId
+                    ? UI.el('div', { style: 'font-size: 12px; color: var(--blue-ink); font-weight: 600;', text: 'Buddy Group: ' + pv.buddyGroupId })
+                    : null,
+                ]),
+                UI.el('div', { style: 'border: 1px solid var(--border); padding: 4px; border-radius: 6px; background: #fff;' }, [qrSvg]),
+              ]),
+              UI.el('hr', { className: 'divider', style: 'margin: 10px 0;' }),
+              UI.el('div', { style: 'display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 4px;' }, [
+                shapeBadge,
+                UI.el('span', { text: 'First Booth: ' + pv.nextStationName + ' (' + pv.floorZoneShape + ' Floor Tape)' }),
+              ]),
+              UI.el('div', { style: 'font-size: 12.5px; color: var(--ink-muted);', text: 'Route: ' + pv.requiredStations.join(' -> ').toUpperCase() }),
+              UI.el('div', { style: 'font-size: 12px; color: var(--ink-quiet); margin-top: 4px;', text: 'Landmark: ' + (pv.navigation.landmarkCues.join(' -> ') || 'Follow floor tape') }),
+              UI.el('div', { className: 'no-print', style: 'display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;' }, [
+                UI.el('a', { href: digitalPath, target: '_blank', className: 'btn btn-primary btn-sm', text: 'Open Digital Token' }),
+                UI.el('span', { className: 'mono', style: 'font-size: 11.5px; color: var(--ink-muted); align-self: center;', text: digitalPath }),
+              ]),
+            ]);
+            issuedSlipContent.appendChild(slip);
+          });
+        }
+
+        function renderMap(state) {
+          UI.clear(mapSvg);
+          var nodes = state.nodes;
+          var edges = state.edges;
+          var stations = state.stations;
+          var metricsByNode = {};
+          state.metrics.forEach(function (m) {
+            metricsByNode[m.nodeId] = m;
+          });
+          var stationByNode = {};
+          stations.forEach(function (s) {
+            stationByNode[s.nodeId] = s;
+          });
+
+          var nodeMap = {};
+          nodes.forEach(function (n) {
+            nodeMap[n.id] = Object.assign({}, n);
+            if (draggingNode && draggingNode.id === n.id && dragPos) {
+              nodeMap[n.id].x = dragPos.x;
+              nodeMap[n.id].y = dragPos.y;
+            }
+          });
+
+          // Subtle architectural grid
+          for (var gx = 50; gx < 900; gx += 50) {
+            mapSvg.appendChild(UI.svgEl('line', { x1: gx, y1: 0, x2: gx, y2: 500, stroke: '#e2e8f0', 'stroke-width': 1 }));
+          }
+          for (var gy = 50; gy < 500; gy += 50) {
+            mapSvg.appendChild(UI.svgEl('line', { x1: 0, y1: gy, x2: 900, y2: gy, stroke: '#e2e8f0', 'stroke-width': 1 }));
+          }
+
+          // Walkable Corridor Edges
+          edges.forEach(function (e) {
+            var a = nodeMap[e.fromNodeId];
+            var b = nodeMap[e.toNodeId];
+            if (!a || !b) return;
+            var bothRed =
+              metricsByNode[a.id] &&
+              metricsByNode[b.id] &&
+              metricsByNode[a.id].congestion === 'red' &&
+              metricsByNode[b.id].congestion === 'red';
+
+            mapSvg.appendChild(
+              UI.svgEl('line', {
+                x1: a.x,
+                y1: a.y,
+                x2: b.x,
+                y2: b.y,
+                stroke: bothRed ? '#dc2626' : '#94a3b8',
+                'stroke-width': bothRed ? 5 : 4,
+                'stroke-linecap': 'round',
+              })
+            );
+
+            var mx = a.x + (b.x - a.x) * 0.44;
+            var my = a.y + (b.y - a.y) * 0.44;
+            var isVertical = Math.abs(b.x - a.x) < 40;
+            if (isVertical) {
+              mx += 24;
+            }
+            var dist = Math.max(3, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 12));
+            mapSvg.appendChild(
+              UI.svgEl('rect', {
+                x: mx - 18,
+                y: my - 10,
+                width: 36,
+                height: 20,
+                rx: 4,
+                fill: '#ffffff',
+                stroke: '#cbd5e1',
+              })
+            );
+            var txt = UI.svgEl('text', {
+              x: mx,
+              y: my + 4,
+              'text-anchor': 'middle',
+              'font-size': 11,
+              'font-weight': 700,
+              fill: '#334155',
+            });
+            txt.textContent = dist + 'm';
+            mapSvg.appendChild(txt);
+          });
+
+          // Nodes (Booths, Checkpoints, Entry)
+          nodes.forEach(function (rawNode) {
+            var n = nodeMap[rawNode.id];
+            var m = metricsByNode[n.id];
+            var st = stationByNode[n.id];
+
+            var ringColor = '#0284c7';
+            var fillBg = '#ffffff';
+            if (n.nodeType === 'entry') {
+              ringColor = '#0d9488';
+              fillBg = '#ccfbf1';
+            } else if (m) {
+              if (m.congestion === 'red') {
+                ringColor = '#dc2626';
+                fillBg = '#fee2e2';
+              } else if (m.congestion === 'amber') {
+                ringColor = '#d97706';
+                fillBg = '#fef3c7';
+              } else {
+                ringColor = '#16a34a';
+                fillBg = '#dcfce7';
+              }
+            }
+
+            var g = UI.svgEl('g', {
+              transform: 'translate(' + n.x + ',' + n.y + ')',
+              style: 'cursor: grab;',
+              'data-node-id': n.id,
+            });
+
+            g.appendChild(
+              UI.svgEl('circle', {
+                cx: 0,
+                cy: 0,
+                r: n.nodeType === 'booth' ? 28 : 22,
+                fill: fillBg,
+                stroke: ringColor,
+                'stroke-width': 4,
+              })
+            );
+
+            var centerLabel = UI.svgEl('text', {
+              x: 0,
+              y: 5,
+              'text-anchor': 'middle',
+              'font-size': n.nodeType === 'booth' ? 12 : 10,
+              'font-weight': 800,
+              fill: '#0f172a',
+            });
+            centerLabel.textContent = m ? m.estimatedWaitMinutes + 'm' : n.nodeType === 'entry' ? 'START' : 'QR';
+            g.appendChild(centerLabel);
+
+            g.appendChild(
+              UI.svgEl('rect', {
+                x: -80,
+                y: 34,
+                width: 160,
+                height: m ? 34 : 22,
+                rx: 6,
+                fill: '#ffffff',
+                stroke: '#cbd5e1',
+              })
+            );
+
+            var labelText = UI.svgEl('text', {
+              x: 0,
+              y: 49,
+              'text-anchor': 'middle',
+              'font-size': 11,
+              'font-weight': 700,
+              fill: '#0f172a',
+            });
+            labelText.textContent = st ? st.name : n.label;
+            g.appendChild(labelText);
+
+            if (m) {
+              var subText = UI.svgEl('text', {
+                x: 0,
+                y: 63,
+                'text-anchor': 'middle',
+                'font-size': 10,
+                'font-weight': 600,
+                fill: ringColor,
+              });
+              subText.textContent = m.activeCount + ' in queue · ' + m.congestion.toUpperCase();
+              g.appendChild(subText);
+            }
+
+            g.addEventListener('pointerdown', function (ev) {
+              ev.preventDefault();
+              draggingNode = n;
+              dragPos = { x: n.x, y: n.y };
+              if (mapSvg.setPointerCapture) {
+                mapSvg.setPointerCapture(ev.pointerId);
+              }
+            });
+
+            mapSvg.appendChild(g);
+          });
+        }
+
+        function clientToSvgPoint(ev) {
+          var rect = mapSvg.getBoundingClientRect();
+          var x = ((ev.clientX - rect.left) / rect.width) * 900;
+          var y = ((ev.clientY - rect.top) / rect.height) * 500;
+          return {
+            x: Math.max(45, Math.min(855, Math.round(x))),
+            y: Math.max(45, Math.min(455, Math.round(y))),
+          };
+        }
+
+        mapSvg.addEventListener('pointermove', function (ev) {
+          if (!draggingNode || !currentState) return;
+          dragPos = clientToSvgPoint(ev);
+          renderMap(currentState);
+        });
+
+        function commitDrag() {
+          if (!draggingNode || !dragPos) return;
+          var nodeId = draggingNode.id;
+          var coords = dragPos;
+          draggingNode = null;
+          dragPos = null;
+
+          UI.apiFetch('/api/map/nodes/' + encodeURIComponent(nodeId), {
+            method: 'PATCH',
+            body: JSON.stringify(coords),
+          }, 'host')
+            .then(function () {
+              fetchState();
+            })
+            .catch(function () {
+              fetchState();
+            });
+        }
+
+        mapSvg.addEventListener('pointerup', commitDrag);
+        mapSvg.addEventListener('pointercancel', commitDrag);
+
+        runRebalanceBtn.addEventListener('click', function () {
+          runRebalanceBtn.disabled = true;
+          UI.apiFetch('/api/rebalance', { method: 'POST' }, 'host')
+            .then(function (res) {
+              if (res.moves && res.moves.length > 0) {
+                UI.setText(rebalanceSummary, 'Rebalanced ' + res.moves.length + ' queue group(s) saving >= 3 min!');
+              } else {
+                UI.setText(rebalanceSummary, 'All queues are currently balanced within 3 minutes.');
+              }
+              fetchState();
+            })
+            .finally(function () {
+              runRebalanceBtn.disabled = false;
+            });
+        });
+
+        tokenSearchInput.addEventListener('input', function () {
+          if (currentState) renderTokensTable(currentState);
+        });
+
+        function renderTokensTable(state) {
+          var stationById = {};
+          state.stations.forEach(function (s) {
+            stationById[s.id] = s;
+          });
+          var query = (tokenSearchInput.value || '').trim().toLowerCase();
+          var filtered = state.tokens.filter(function (t) {
+            if (!query) return true;
+            return (
+              t.tokenNumber.toLowerCase().indexOf(query) !== -1 ||
+              t.patientName.toLowerCase().indexOf(query) !== -1 ||
+              (t.buddyGroupId && t.buddyGroupId.toLowerCase().indexOf(query) !== -1)
+            );
+          });
+
+          UI.clear(tokensBody);
+          if (filtered.length === 0) {
+            tokensBody.appendChild(
+              UI.el('tr', null, UI.el('td', { colspan: 7, style: 'color: var(--ink-muted);', text: 'No matching tokens.' }))
+            );
+            return;
+          }
+
+          filtered.forEach(function (t) {
+            var st = t.assignedStationId ? stationById[t.assignedStationId] : null;
+            var statusCls =
+              t.status === 'paging'
+                ? 'status-text-amber'
+                : t.status === 'in_service'
+                ? 'status-text-blue'
+                : t.status === 'completed'
+                ? 'status-text-green'
+                : '';
+
+            var tr = UI.el('tr', null, [
+              UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: t.tokenNumber }),
+              UI.el('td', { text: t.patientName }),
+              UI.el('td', { className: 'mono', style: 'font-size: 12px;', text: t.buddyGroupId || 'Single' }),
+              UI.el('td', { text: st ? st.name : 'Finished' }),
+              UI.el('td', { className: statusCls, text: t.status.replace('_', ' ') }),
+              UI.el('td', { className: 'mono', text: t.preferredLang }),
+              UI.el('td', null, [
+                UI.el('a', {
+                  href: '/patient.html?token=' + encodeURIComponent(t.id),
+                  target: '_blank',
+                  className: 'btn btn-outline btn-sm',
+                  text: 'Patient View',
+                }),
+              ]),
+            ]);
+            tokensBody.appendChild(tr);
+          });
+        }
+
+        function renderState(state) {
+          currentState = state;
+
+          UI.clear(warningsBox);
+          if (state.corridorWarnings && state.corridorWarnings.length > 0) {
+            state.corridorWarnings.forEach(function (w) {
+              warningsBox.appendChild(UI.el('div', { className: 'banner banner-red', role: 'alert', text: w.message }));
+            });
+          }
+
+          if (!draggingNode) {
+            renderMap(state);
+          }
+
+          if (state.rebalanceSuggestions && state.rebalanceSuggestions.length > 0) {
+            var details = state.rebalanceSuggestions
+              .map(function (m) {
+                return m.tokenNumbers.join('+') + ' -> ' + m.toStationName + ' (saves ' + Math.round(m.savedSeconds / 60) + 'm)';
+              })
+              .join('; ');
+            UI.setText(rebalanceSummary, 'Load Balance Ready: ' + details);
+          } else {
+            UI.setText(rebalanceSummary, 'Booth loads balanced (no alternate booth saves >= 3 min).');
+          }
+
+          renderTokensTable(state);
+
+          UI.clear(gsmBody);
+          if (!state.gsmLogs || state.gsmLogs.length === 0) {
+            gsmBody.appendChild(
+              UI.el('tr', null, UI.el('td', { colspan: 6, style: 'color: var(--ink-muted);', text: 'No GSM or PA logs yet.' }))
+            );
+          } else {
+            state.gsmLogs.forEach(function (log) {
+              gsmBody.appendChild(
+                UI.el('tr', null, [
+                  UI.el('td', { className: 'mono', style: 'white-space: nowrap;', text: UI.formatTime(log.createdAt) }),
+                  UI.el('td', { className: 'mono', style: 'font-weight: 700;', text: log.tokenNumber }),
+                  UI.el('td', { text: log.channel }),
+                  UI.el('td', { className: 'mono', text: log.rings + '-ring' }),
+                  UI.el('td', { className: 'mono', text: log.lang }),
+                  UI.el('td', { text: log.message }),
+                ])
+              );
+            });
+          }
+        }
+
+        function fetchState() {
+          UI.apiFetch('/api/state', null, 'host')
+            .then(renderState)
+            .catch(function (err) {
+              if (err.status === 401 || err.status === 403) {
+                UI.clearSession('host');
+                setAuthMode(null);
+              }
+            });
+        }
+
+        function startPolling() {
+          stopPolling();
+          fetchState();
+          pollTimer = setInterval(fetchState, 3000);
+        }
+
+        function stopPolling() {
+          if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        }
+
+        var existingSession = UI.getSession('host');
+        if (existingSession) {
+          setAuthMode(existingSession);
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CampQueue — Community Health Camp Portal</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="/index.html" class="brand-mark">CampQueue</a>
+        <nav class="topbar-nav" aria-label="Role Portals">
+          <a href="/index.html" class="nav-link active">Portal Switcher</a>
+          <a href="/host.html" class="nav-link">Host Command</a>
+          <a href="/doctor.html" class="nav-link">Doctor Booth</a>
+          <a href="/patient.html" class="nav-link">Patient Tracker</a>
+        </nav>
+        <div class="topbar-action">
+          <a href="/patient.html" class="btn btn-primary btn-sm">Check Token</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="card" style="margin-bottom: 24px;">
+        <div class="grid-2" style="align-items: center;">
+          <div>
+            <h1 style="margin: 0 0 8px; font-size: clamp(1.6rem, 2.8vw, 2.35rem); line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance;">
+              Offline-First Health Camp Queue &amp; Wayfinding
+            </h1>
+            <p style="margin: 0 0 18px; color: var(--ink-muted); max-width: 58ch;">
+              Local-network queue routing, drag-and-drop camp floorplan, predictive load balancing, and automatic Hindi &amp; Kannada voice alerts with zero external internet dependency.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 13.5px; color: var(--ink-muted);" id="camp-summary-line">
+              <span>Loading camp status...</span>
+            </div>
+          </div>
+
+          <form id="quick-lookup-form" class="card" style="background: var(--surface-subtle); margin: 0;">
+            <label for="quick-token-input" style="display: block; font-size: 14px; font-weight: 700; margin-bottom: 6px;">
+              Patient Quick Token Lookup
+            </label>
+            <p style="margin: 0 0 12px; font-size: 13px; color: var(--ink-muted);">
+              Enter your Token Number (e.g. C-101, C-102, C-105) to view live wait time, directions, and voice alerts.
+            </p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <input
+                id="quick-token-input"
+                type="text"
+                class="input"
+                placeholder="e.g. C-101"
+                style="flex: 1; min-width: 160px;"
+                required
+              />
+              <button type="submit" class="btn btn-primary">Open Patient View</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <div id="corridor-alert-slot"></div>
+
+      <section class="grid-3" style="margin-bottom: 24px;">
+        <article class="card" style="display: flex; flex-direction: column; justify-content: space-between; gap: 14px;">
+          <div>
+            <h2 class="card-title">Host / Organizer Console</h2>
+            <p class="section-subtitle">Login protected · Registration, Dual Tokens &amp; 2D Map</p>
+            <p style="margin: 12px 0 0; font-size: 14px; color: var(--ink-muted);">
+              Register patients and Buddy-Link families, print offline physical slips, drag-and-drop booths on the 2D map, monitor corridor congestion, and inspect GSM/PA logs.
+            </p>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+            <span class="mono" style="font-size: 12.5px; color: var(--ink-quiet);">Login: host / camp123</span>
+            <a href="/host.html" class="btn btn-dark btn-sm">Open Host Portal</a>
+          </div>
+        </article>
+
+        <article class="card" style="display: flex; flex-direction: column; justify-content: space-between; gap: 14px;">
+          <div>
+            <h2 class="card-title">Doctor / Station Staff</h2>
+            <p class="section-subtitle">Login protected · Booth Queue &amp; Auto-Advance</p>
+            <p style="margin: 12px 0 0; font-size: 14px; color: var(--ink-muted);">
+              Call patients with 2-ring GSM/PA alerts, start consultations, and tap Done to auto-route patients to their next fastest booth while automatically paging the next waiting patient.
+            </p>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+            <span class="mono" style="font-size: 12.5px; color: var(--ink-quiet);">Login: dr_vitals / doc123</span>
+            <a href="/doctor.html" class="btn btn-primary btn-sm">Open Doctor Portal</a>
+          </div>
+        </article>
+
+        <article class="card" style="display: flex; flex-direction: column; justify-content: space-between; gap: 14px;">
+          <div>
+            <h2 class="card-title">Patient Smartphone &amp; Token</h2>
+            <p class="section-subtitle">No login · 7-Field Live Status &amp; Hindi/Kannada Voice</p>
+            <p style="margin: 12px 0 0; font-size: 14px; color: var(--ink-muted);">
+              Shows token number, queue rank, wait minutes, department, status, next station, animated A* map directions, offline localStorage cache, and automatic Hindi/Kannada speech alerts.
+            </p>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+            <span class="mono" style="font-size: 12.5px; color: var(--ink-quiet);">Try: C-102 or C-105</span>
+            <a href="/patient.html?token=C-102" class="btn btn-outline btn-sm">Demo Patient C-102</a>
+          </div>
+        </article>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Live Booth Congestion Summary</h2>
+            <p class="section-subtitle">Refreshes every 3 seconds from local SQLite server</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Booth</th>
+                <th>Department</th>
+                <th>Doctor / Staff</th>
+                <th style="text-align: right;">Waiting</th>
+                <th style="text-align: right;">Est. Wait</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="overview-stations-body">
+              <tr>
+                <td colspan="6" style="color: var(--ink-muted);">Loading stations...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/shared.js"></script>
+    <script>
+      (function () {
+        var UI = window.CampUI;
+        var form = UI.qs('#quick-lookup-form');
+        var input = UI.qs('#quick-token-input');
+        var summaryEl = UI.qs('#camp-summary-line');
+        var alertSlot = UI.qs('#corridor-alert-slot');
+        var tbody = UI.qs('#overview-stations-body');
+
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var val = (input.value || '').trim();
+          if (!val) return;
+          window.location.href = '/patient.html?token=' + encodeURIComponent(val);
+        });
+
+        function renderOverview(data) {
+          UI.clear(summaryEl);
+          summaryEl.appendChild(UI.el('span', { className: 'tabular', text: data.summary.activeCount + ' Active Patients' }));
+          summaryEl.appendChild(UI.el('span', { 'aria-hidden': 'true', text: '·' }));
+          summaryEl.appendChild(UI.el('span', { className: 'tabular', text: data.summary.completedCount + ' Completed' }));
+          summaryEl.appendChild(UI.el('span', { 'aria-hidden': 'true', text: '·' }));
+          summaryEl.appendChild(UI.el('span', { className: 'tabular', text: data.stations.length + ' Open Booths' }));
+
+          UI.clear(alertSlot);
+          if (data.corridorWarnings && data.corridorWarnings.length > 0) {
+            data.corridorWarnings.forEach(function (w) {
+              alertSlot.appendChild(
+                UI.el('div', { className: 'banner banner-red', role: 'alert', text: w.message })
+              );
+            });
+          }
+
+          var stationById = {};
+          data.stations.forEach(function (s) {
+            stationById[s.id] = s;
+          });
+
+          UI.clear(tbody);
+          data.metrics.forEach(function (m) {
+            var st = stationById[m.stationId] || {};
+            var statusClass =
+              m.congestion === 'red'
+                ? 'status-text-red'
+                : m.congestion === 'amber'
+                ? 'status-text-amber'
+                : 'status-text-green';
+
+            var tr = UI.el('tr', null, [
+              UI.el('td', { style: 'font-weight: 600;', text: m.stationName }),
+              UI.el('td', { text: m.department.toUpperCase() }),
+              UI.el('td', { text: st.doctorName || '-' }),
+              UI.el('td', { className: 'mono', style: 'text-align: right;', text: String(m.activeCount) }),
+              UI.el('td', { className: 'mono', style: 'text-align: right;', text: m.estimatedWaitMinutes + ' min' }),
+              UI.el('td', { className: statusClass, text: m.congestionLabel }),
+            ]);
+            tbody.appendChild(tr);
+          });
+        }
+
+        function pollOverview() {
+          UI.apiFetch('/api/public/overview')
+            .then(renderOverview)
+            .catch(function () {
+              // Keep existing display if transient network blip occurs
+            });
+        }
+
+        pollOverview();
+        setInterval(pollOverview, 3000);
+      })();
+    </script>
+  </body>
+</html>
